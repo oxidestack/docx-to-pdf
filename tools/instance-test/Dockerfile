@@ -10,7 +10,7 @@
 # The snapshot, the packages, the fonts and the fontconfig files are tools/ci/test-deps.sh's, the one list the CI
 # `test` job runs as well, so the two cannot drift apart. The paths it reads are assembled under /deps from the named
 # build contexts run.sh passes (`ci`, `fonts`, `image-fontconfig`) and this directory, and it runs there as root.
-FROM rust:1.100.0-trixie@sha256:223cc32ddca8f3ee90c436dbc94b6b5f052ea7f9653c5201e9612f08ad7d21b8
+FROM rust:1.100.0-trixie@sha256:e84068000361bf3d4a5ba2b7647f62893528b1eb9f847d7a23b493f5ce8ea254
 # DL3022 (three times): `ci`, `fonts` and `image-fontconfig` are named build contexts (run.sh), not stages.
 # hadolint ignore=DL3022
 COPY --from=ci test-deps.sh /deps/tools/ci/

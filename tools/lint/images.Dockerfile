@@ -10,7 +10,7 @@
 # reads its stages here the same way, and `make image-ci` runs them in the private CI's `image` job.
 
 # cargo, rustfmt, clippy and rustdoc, and the Rust gates' release binaries (tools.txt): the toolchain the service is built with (Dockerfile pins the same digest).
-FROM rust:1.100.0-trixie@sha256:223cc32ddca8f3ee90c436dbc94b6b5f052ea7f9653c5201e9612f08ad7d21b8 AS rust
+FROM rust:1.100.0-trixie@sha256:e84068000361bf3d4a5ba2b7647f62893528b1eb9f847d7a23b493f5ce8ea254 AS rust
 
 # The `msrv` gate: Cargo.toml's rust-version, exactly (a bump of rust-version moves this pin in the same commit).
 FROM rust:1.89.0-trixie@sha256:57407b378b2b6e07b48a6135a20c87cc22ea6e249c0acf6cb1833ead3cf116e9 AS msrv
