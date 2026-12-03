@@ -83,7 +83,7 @@ async fn readyz_is_503_until_the_pool_starts_then_follows_its_instances() {
         let pool = pool.clone();
         let (input, output) = (dir.path().join("in.docx"), dir.path().join("out.pdf"));
         std::fs::write(&input, "x").unwrap();
-        async move { pool.convert(&input, &output).await }
+        async move { pool.convert(&input, &output, false).await }
     });
     eventually_readyz(&app, StatusCode::SERVICE_UNAVAILABLE).await;
     eventually_readyz(&app, StatusCode::OK).await;
