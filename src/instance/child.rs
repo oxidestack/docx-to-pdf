@@ -135,7 +135,9 @@ fn serve(profile: &Path, max_image_dpi: Option<u32>) -> i32 {
     serve_requests(
         std::io::stdin().lock(),
         &mut protocol,
-        |input, output| office.convert(input, output),
+        |input, output, accept_tracked_changes| {
+            office.convert(input, output, accept_tracked_changes)
+        },
         || {
             trim_heap();
         },
@@ -154,14 +156,18 @@ fn serve(profile: &Path, max_image_dpi: Option<u32>) -> i32 {
 fn serve_requests(
     requests: impl BufRead,
     answers: &mut impl Write,
-    mut convert: impl FnMut(&Path, &Path) -> Answer,
+    mut convert: impl FnMut(&Path, &Path, bool) -> Answer,
     mut trim: impl FnMut(),
 ) {
     for line in requests.lines() {
         let Ok(line) = line else { break };
         let answer = match Request::parse(&line) {
-            Ok(Request::Convert { input, output }) => {
-                let answer = convert(&input, &output);
+            Ok(Request::Convert {
+                input,
+                output,
+                accept_tracked_changes,
+            }) => {
+                let answer = convert(&input, &output, accept_tracked_changes);
                 trim();
                 answer
             }
@@ -220,6 +226,7 @@ fn private_stdout() -> std::io::Result<File> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::instance::protocol::AcceptOutcome;
     use std::cell::RefCell;
     use std::time::Duration;
 
@@ -304,13 +311,14 @@ mod tests {
         serve_requests(
             requests.as_bytes(),
             &mut Recorder(&events),
-            |input, _| {
+            |input, _, accept| {
                 events
                     .borrow_mut()
-                    .push(format!("convert {}", input.display()));
+                    .push(format!("convert {} {}", input.display(), accept));
                 Answer::Converted {
                     load: Duration::from_millis(1),
                     export: Duration::from_millis(2),
+                    accepted: accept.then_some(AcceptOutcome::Accepted),
                 }
             },
             || events.borrow_mut().push("trim".to_owned()),
@@ -318,13 +326,41 @@ mod tests {
         assert_eq!(
             events.into_inner(),
             [
-                "convert /in/a.docx",
+                "convert /in/a.docx false",
                 "trim",
                 "answer ok\t1\t2",
-                "convert /in/b.docx",
+                "convert /in/b.docx false",
                 "trim",
                 "answer ok\t1\t2",
             ]
+        );
+    }
+
+    #[test]
+    fn a_request_asking_for_tracked_changes_passes_the_flag_to_the_conversion() {
+        let events = RefCell::new(Vec::new());
+        serve_requests(
+            &b"convert\t/in/a.docx\t/out/a.pdf\taccept-tracked-changes\n"[..],
+            &mut Recorder(&events),
+            |input, _, accept| {
+                events
+                    .borrow_mut()
+                    .push(format!("convert {} {}", input.display(), accept));
+                Answer::Converted {
+                    load: Duration::from_millis(1),
+                    export: Duration::from_millis(2),
+                    accepted: Some(if accept {
+                        AcceptOutcome::Accepted
+                    } else {
+                        AcceptOutcome::Failed
+                    }),
+                }
+            },
+            || {},
+        );
+        assert_eq!(
+            events.into_inner(),
+            ["convert /in/a.docx true", "answer ok\t1\t2\taccepted"],
         );
     }
 
@@ -334,7 +370,7 @@ mod tests {
         serve_requests(
             &b"nonsense\n"[..],
             &mut Recorder(&events),
-            |_, _| unreachable!("no conversion for a bad request"),
+            |_, _, _| unreachable!("no conversion for a bad request"),
             || events.borrow_mut().push("trim".to_owned()),
         );
         let events = events.into_inner();

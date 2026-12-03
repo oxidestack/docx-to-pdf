@@ -74,6 +74,12 @@ time. A request that finds every instance busy waits in a queue.
 | `DOCX_TO_PDF_PICTURE_MAX_BITMAP` | size above 0 | `256MiB` | A PNG or JPEG inside a DOCX or ODT whose decoded bitmap (width × height × 1, 3 or 4 bytes a pixel) is larger than this is changed before conversion: scaled down by the smallest power of two that brings it under the value, or, when it cannot be decoded safely, replaced by a placeholder. The answer's `Docx-To-Pdf-Pictures` header says what was changed. LibreOffice itself silently drops a picture above 1 073 741 823 bytes decoded; a higher value acts as that bound. |
 | `DOCX_TO_PDF_PDF_MAX_IMAGE_DPI` | whole number, 1 or more | unset: pictures as they are | A picture placed in the document at a resolution above this is reduced to it in the PDF. Unset, every picture is embedded as it is (a JPEG byte for byte): a typical report converts with about a third of the CPU, but a document with pictures placed above 300 DPI gives a larger PDF. `300` reproduces what moalhaddar/docx-to-pdf produced. |
 
+## Tracked changes
+
+| Variable | Value | Default | Effect |
+| --- | --- | --- | --- |
+| `DOCX_TO_PDF_ACCEPT_TRACKED_CHANGES` | `true` or `false`, case-insensitive | `false` | Whether every document's tracked changes (revisions) are accepted before the export: the PDF carries the final text, without the tracked insertions underlined and the tracked deletions struck through. Unset, the PDF renders the revisions inline, as moalhaddar/docx-to-pdf renders them. Each request's `accept_tracked_changes` query overrides this setting either way, so one deployment that accepts by default can still ask for a document's revisions as they are. See [Operations](operations.md#tracked-changes). |
+
 ## Logs and telemetry
 
 Logs always go to standard output: one JSON object per line, or human-readable text when standard output is a

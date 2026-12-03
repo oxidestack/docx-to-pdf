@@ -88,7 +88,7 @@ async fn an_instance_converts_then_dies_when_killed_from_outside() {
     std::fs::copy(example(1), &input).unwrap();
     let before = std::fs::read(&input).unwrap();
     let output = work.path().join("output.pdf");
-    let answer = instance.convert(&input, &output).await.unwrap();
+    let answer = instance.convert(&input, &output, false).await.unwrap();
     assert!(matches!(answer, Answer::Converted { .. }), "{answer:?}");
     assert_pdf(&output);
     assert_eq!(std::fs::read(&input).unwrap(), before, "the input changed");
@@ -103,7 +103,7 @@ async fn an_instance_converts_then_dies_when_killed_from_outside() {
     let truncated = work.path().join("truncated.docx");
     std::fs::write(&truncated, &before[..before.len() / 2]).unwrap();
     let answer = instance
-        .convert(&truncated, &work.path().join("truncated.pdf"))
+        .convert(&truncated, &work.path().join("truncated.pdf"), false)
         .await
         .unwrap();
     assert_eq!(
@@ -113,7 +113,7 @@ async fn an_instance_converts_then_dies_when_killed_from_outside() {
     let second = work.path().join("second.pdf");
     std::fs::copy(example(3), work.path().join("ex3.docx")).unwrap();
     let answer = instance
-        .convert(&work.path().join("ex3.docx"), &second)
+        .convert(&work.path().join("ex3.docx"), &second, false)
         .await
         .unwrap();
     assert!(matches!(answer, Answer::Converted { .. }), "{answer:?}");
@@ -124,7 +124,7 @@ async fn an_instance_converts_then_dies_when_killed_from_outside() {
     assert_eq!(unsafe { libc::kill(pid.cast_signed(), libc::SIGKILL) }, 0);
     let died = tokio::time::timeout(
         Duration::from_secs(30),
-        instance.convert(&input, &work.path().join("after-kill.pdf")),
+        instance.convert(&input, &work.path().join("after-kill.pdf"), false),
     )
     .await
     .expect("the death was not observed");
@@ -139,7 +139,7 @@ async fn an_instance_converts_then_dies_when_killed_from_outside() {
     // A fresh instance starts and converts: what a replacement needs.
     let mut fresh = Instance::start(&launcher(profiles.path())).await.unwrap();
     let answer = fresh
-        .convert(&input, &work.path().join("fresh.pdf"))
+        .convert(&input, &work.path().join("fresh.pdf"), false)
         .await
         .unwrap();
     assert!(matches!(answer, Answer::Converted { .. }), "{answer:?}");
@@ -177,7 +177,7 @@ async fn an_instance_killed_with_its_group_mid_conversion_leaves_nothing() {
     // killed with its group: the conversion timeout's path.
     let interrupted = tokio::time::timeout(
         Duration::from_millis(50),
-        instance.convert(&input, &work.path().join("output.pdf")),
+        instance.convert(&input, &work.path().join("output.pdf"), false),
     )
     .await;
     assert!(interrupted.is_err(), "the conversion finished within 50 ms");
@@ -212,7 +212,7 @@ async fn a_document_with_a_comment_converts() {
     let output = work.path().join("output.pdf");
 
     let mut instance = Instance::start(&launcher(profiles.path())).await.unwrap();
-    let answer = instance.convert(&input, &output).await.unwrap();
+    let answer = instance.convert(&input, &output, false).await.unwrap();
     assert!(matches!(answer, Answer::Converted { .. }), "{answer:?}");
     assert_pdf(&output);
     instance.stop().await.unwrap();

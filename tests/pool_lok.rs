@@ -90,7 +90,10 @@ async fn a_pool_of_real_instances_converts_concurrently_and_survives_a_killed_in
             let mut lease = pool.acquire().await.unwrap();
             let pid = lease.pid();
             assert!(in_use.lock().unwrap().insert(pid), "{pid} lent twice");
-            let answer = lease.convert(&example(n % 4 + 1), &output).await.unwrap();
+            let answer = lease
+                .convert(&example(n % 4 + 1), &output, false)
+                .await
+                .unwrap();
             in_use.lock().unwrap().remove(&pid);
             assert!(matches!(answer, Answer::Converted { .. }), "{answer:?}");
             assert_pdf(&output);
@@ -111,7 +114,7 @@ async fn a_pool_of_real_instances_converts_concurrently_and_survives_a_killed_in
     unsafe { libc::kill(-killed.cast_signed(), libc::SIGKILL) };
     drop(lease);
     let output = work.path().join("retried.pdf");
-    let conversion = pool.convert(&example(1), &output).await.unwrap();
+    let conversion = pool.convert(&example(1), &output, false).await.unwrap();
     assert!(conversion.retried, "the answer came from the retry");
     assert!(matches!(conversion.answer, Answer::Converted { .. }));
     assert_pdf(&output);
