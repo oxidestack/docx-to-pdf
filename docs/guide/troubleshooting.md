@@ -47,6 +47,13 @@ form field without a file name: `curl -F document=<report.docx` (with `<`) sends
 refused, `curl -F document=@report.docx` (with `@`) sends a file. Rename the field, or make the part a file part. It
 shows in `http_server_request_duration_seconds_count{http_response_status_code="400"}`.
 
+### 400 `the accept_tracked_changes query is neither true nor false`
+
+The conversion path's `accept_tracked_changes` query is present but is not `true` or `false`: the parameter with no
+value at all (`?accept_tracked_changes`), or another word (`?accept_tracked_changes=1`). Spell the value as one of
+the two, either case, or leave the parameter out to follow `DOCX_TO_PDF_ACCEPT_TRACKED_CHANGES`. It shows in
+`http_server_request_duration_seconds_count{http_response_status_code="400"}`.
+
 ### 404 `no such path; the service converts at POST /pdf and POST /docx-to-pdf`
 
 The path does not exist. The service answers only the paths listed in [the API reference](api.md#paths): a client

@@ -5,7 +5,7 @@ use std::time::Duration;
 
 use axum::Router;
 use axum::body::Body;
-use axum::extract::State;
+use axum::extract::{RawQuery, State};
 use axum::http::header::CONTENT_TYPE;
 use axum::http::{HeaderMap, Method, StatusCode};
 use axum::response::{IntoResponse, Response};
@@ -31,6 +31,9 @@ use crate::upload::Upload;
 /// for each every few seconds would drown the requests.
 pub const PROBE_ROUTES: [&str; 3] = ["/livez", "/readyz", "/metrics"];
 
+/// The detail of the 400 for an `accept_tracked_changes` query that is not `true` or `false`.
+pub const BAD_ACCEPT_QUERY: &str = "the accept_tracked_changes query is neither true nor false";
+
 /// What every handler can reach.
 #[derive(Clone)]
 pub struct AppState {
@@ -50,6 +53,9 @@ pub struct AppState {
     pub conversions: Conversions,
     /// Pictures LibreOffice would drop, or past `DOCX_TO_PDF_PICTURE_MAX_BITMAP`, changed before conversion.
     pub pictures: Pictures,
+    /// `DOCX_TO_PDF_ACCEPT_TRACKED_CHANGES`: whether tracked changes are accepted for every conversion; a
+    /// request's query overrides it, either way.
+    pub accept_tracked_changes: bool,
 }
 
 /// Document sizes from 1 KiB to 256 MiB, the default limit (10 MiB) among them; the largest documents with
@@ -93,11 +99,13 @@ impl AppState {
                 &telemetry.meter(),
                 crate::config::DEFAULT_PICTURE_MAX_BITMAP,
             ),
+            accept_tracked_changes: false,
         }
     }
 
     /// The state the binary serves: `new`, with the limits `config` sets (`DOCX_TO_PDF_MAX_DOCUMENT_SIZE`,
-    /// `DOCX_TO_PDF_IDLE_TIMEOUT`, `DOCX_TO_PDF_MAX_INFLATED_SIZE`; the pictures step's threshold, its budget from
+    /// `DOCX_TO_PDF_IDLE_TIMEOUT`, `DOCX_TO_PDF_MAX_INFLATED_SIZE`, and
+    /// `DOCX_TO_PDF_ACCEPT_TRACKED_CHANGES`; the pictures step's threshold, its budget from
     /// `DOCX_TO_PDF_INSTANCE_HARD_MEMORY` and its bound from the pool's size and wait, so a
     /// many-picture bomb is refused before any downscaling rather than after a minute of it).
     pub fn from_config(readiness: Readiness, telemetry: &Telemetry, config: &Config) -> Self {
@@ -111,6 +119,7 @@ impl AppState {
         Self {
             pictures,
             http: state.http.clone().with_access_log(config.access_log),
+            accept_tracked_changes: config.accept_tracked_changes,
             ..state
         }
     }
@@ -171,10 +180,22 @@ const NO_CONVERSION_RETRY: Duration = Duration::from_secs(30);
 /// `POST /pdf` and `POST /docx-to-pdf`: the document is received (400 for a bad form, 413 past the size limit),
 /// its format sniffed from its bytes (415 outside the allowlist, before any pool instance is touched),
 /// then converted on the pool (`crate::conversion`): 200 with the PDF, 422, 503 or 500. Before the pool has
-/// booted, an allowed document gets "not ready", 503 with `Retry-After`. The temporary
+/// booted, an allowed document gets "not ready", 503 with `Retry-After`. The `accept_tracked_changes` query
+/// decides whether the document's tracked changes are accepted before the export: absent, the service's setting
+/// answers (`DOCX_TO_PDF_ACCEPT_TRACKED_CHANGES`); `true` or `false`, it overrides the setting, and anything
+/// else is 400. The temporary
 /// directory goes with the [`crate::upload::ReceivedDocument`] on every path; on 200 the PDF's body owns it
 /// and streams the PDF from it, a bounded buffer at a time, so the PDF is never held in memory.
-async fn convert(State(state): State<AppState>, headers: HeaderMap, body: Body) -> Response {
+async fn convert(
+    State(state): State<AppState>,
+    RawQuery(query): RawQuery,
+    headers: HeaderMap,
+    body: Body,
+) -> Response {
+    let accept_tracked_changes = match accept_tracked_changes(query.as_deref()) {
+        Err(problem) => return problem.into_response(),
+        Ok(accept) => accept.unwrap_or(state.accept_tracked_changes),
+    };
     let document = match state
         .upload
         .receive(&headers, body.into_data_stream())
@@ -207,7 +228,11 @@ async fn convert(State(state): State<AppState>, headers: HeaderMap, body: Body) 
     } else {
         None
     };
-    match state.conversions.convert(pool, document, format).await {
+    match state
+        .conversions
+        .convert(pool, document, format, accept_tracked_changes)
+        .await
+    {
         Ok(pdf) => {
             let mut response = pdf.into_response();
             if let Some(value) = pictures {
@@ -219,6 +244,34 @@ async fn convert(State(state): State<AppState>, headers: HeaderMap, body: Body) 
         }
         Err(problem) => problem.into_response(),
     }
+}
+
+/// The `accept_tracked_changes` query parameter: `None` when the query does not carry it (the service's
+/// setting answers), `Some(true)`/`Some(false)` when it does, and the 400 problem for a value that is neither
+/// `true` nor `false`, either case. A repeated parameter answers with its last value; other parameters are
+/// none of this handler's business.
+fn accept_tracked_changes(query: Option<&str>) -> Result<Option<bool>, Problem> {
+    const NAME: &str = "accept_tracked_changes";
+    let mut asked = None;
+    for pair in query.unwrap_or_default().split('&') {
+        let (name, value) = match pair.split_once('=') {
+            Some(split) => split,
+            // The parameter with no value at all is neither true nor false either.
+            None if pair == NAME => return Err(Problem::BadRequest(BAD_ACCEPT_QUERY)),
+            None => continue,
+        };
+        if name != NAME {
+            continue;
+        }
+        asked = Some(if value.eq_ignore_ascii_case("true") {
+            true
+        } else if value.eq_ignore_ascii_case("false") {
+            false
+        } else {
+            return Err(Problem::BadRequest(BAD_ACCEPT_QUERY));
+        });
+    }
+    Ok(asked)
 }
 
 /// The `document.sniff` span: the received document's format, recorded with its size in
@@ -877,5 +930,75 @@ mod tests {
                     && l.ends_with(" 100")),
             "{text}"
         );
+    }
+
+    #[tokio::test]
+    async fn a_tracked_changes_query_that_is_neither_true_nor_false_is_a_400_problem() {
+        let (app, _, _t) = app();
+        for query in [
+            "accept_tracked_changes",
+            "accept_tracked_changes=",
+            "accept_tracked_changes=yes",
+            "accept_tracked_changes=1",
+        ] {
+            let answer = post(
+                &app,
+                &format!("/pdf?{query}"),
+                &[FORM],
+                upload_body("document", &rtf(16)),
+            )
+            .await;
+            assert_problem(&answer, StatusCode::BAD_REQUEST);
+            assert_eq!(answer.problem()["detail"], BAD_ACCEPT_QUERY, "{query}");
+        }
+
+        // A well-formed query is accepted: the request goes on down the conversion path, which without a
+        // pool answers 503, and the same request with no query answers it too.
+        for path in [
+            "/pdf?accept_tracked_changes=true",
+            "/pdf?accept_tracked_changes=false",
+            "/pdf",
+        ] {
+            let answer = post(&app, path, &[FORM], upload_body("document", &rtf(16))).await;
+            assert_problem(&answer, StatusCode::SERVICE_UNAVAILABLE);
+        }
+    }
+
+    #[test]
+    fn the_tracked_changes_query_is_true_or_false_or_absent() {
+        assert_eq!(accept_tracked_changes(None), Ok(None));
+        assert_eq!(accept_tracked_changes(Some("")), Ok(None));
+        assert_eq!(accept_tracked_changes(Some("x=1")), Ok(None));
+        assert_eq!(
+            accept_tracked_changes(Some("accept_tracked_changes=true")),
+            Ok(Some(true))
+        );
+        assert_eq!(
+            accept_tracked_changes(Some("accept_tracked_changes=FALSE")),
+            Ok(Some(false))
+        );
+        assert_eq!(
+            accept_tracked_changes(Some("a=1&accept_tracked_changes=true&b=2")),
+            Ok(Some(true))
+        );
+        assert_eq!(
+            accept_tracked_changes(Some(
+                "accept_tracked_changes=false&accept_tracked_changes=true"
+            )),
+            Ok(Some(true)),
+            "a repeated parameter answers with its last value"
+        );
+        for bad in [
+            "accept_tracked_changes",
+            "accept_tracked_changes=",
+            "accept_tracked_changes=yes",
+            "accept_tracked_changes=1",
+        ] {
+            assert_eq!(
+                accept_tracked_changes(Some(bad)),
+                Err(Problem::BadRequest(BAD_ACCEPT_QUERY)),
+                "{bad}"
+            );
+        }
     }
 }

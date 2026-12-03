@@ -652,12 +652,13 @@ fn compare(
     differences
 }
 
-/// The stand-in instance: ready at once; `BROKEN` cannot be loaded, anything else becomes a small PDF.
+/// The stand-in instance: ready at once; `BROKEN` cannot be loaded, anything else becomes a small PDF. A
+/// fourth request field — the tracked-changes flag — is read off and ignored: it changes the answer not.
 const STAND_IN: &str = r#"
     test -d "$1" || exit 9
     printf 'ready\t1\t%s\n' "$$"
     tab="$(printf '\t')"
-    while IFS="$tab" read -r cmd input output; do
+    while IFS="$tab" read -r cmd input output flags; do
         case "$(cat "$input")" in
             *BROKEN*) printf 'not_loaded\tGeneral Error\n' ;;
             *) printf '%%PDF-1.4\n%%%%EOF\n' > "$output"; printf 'ok\t3\t4\n' ;;
