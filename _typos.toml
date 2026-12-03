@@ -49,6 +49,8 @@ alikes = "alikes"
 # LibreOffice's own test documents: tableCurrupt.odt, tdf114734_commentFormating.docx.
 currupt = "currupt"
 formating = "formating"
+# LibreOffice's SDI slot keyword: SfxSlotMode::Asynchron (sfx2/source/control/unoctitm.cxx).
+Asynchron = "Asynchron"
 
 [default.extend-identifiers]
 # The chart's unit test sets a misspelt value on purpose: the schema must refuse it.

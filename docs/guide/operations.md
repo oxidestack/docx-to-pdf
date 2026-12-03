@@ -248,8 +248,9 @@ moalhaddar/docx-to-pdf the service is compatible with (`upstream.version`).
 | `http.server.active_requests` | `http_server_active_requests` | gauge | `http.request.method`, `http.route` | Requests in flight now. |
 | `docx_to_pdf.document.size` | `docx_to_pdf_document_size_bytes` | histogram, bytes | `format` | The size of each document received, by the format it was recognised as. |
 | `docx_to_pdf.conversions` | `docx_to_pdf_conversions_total` | counter | `outcome`, `retried` | Conversions, by how they ended: `success`, `unsupported` (415), `not_loaded` (422), `timeout` (504), `memory_limit` (413), `dead_instance` (500), `cancelled` (the client left) or `error` (500). `retried` is `true` when the first instance died and the document was converted again on another. |
-| `docx_to_pdf.conversion.duration` | `docx_to_pdf_conversion_duration_seconds` | histogram, seconds | `outcome` | LibreOffice's own time for a conversion, loading plus export, without the upload, the queue or the download. |
+| `docx_to_pdf.conversion.duration` | `docx_to_pdf_conversion_duration_seconds` | histogram, seconds | `outcome` | LibreOffice's own time for a conversion, load (including the accept step when the request asked for it) plus export, without the upload, the queue or the download. |
 | `docx_to_pdf.pdf.size` | `docx_to_pdf_pdf_size_bytes` | histogram, bytes | — | The size of each PDF answered. |
+| `docx_to_pdf.tracked_changes` | `docx_to_pdf_tracked_changes_total` | counter | `outcome` | Conversions whose request asked for the tracked changes to be accepted, by what accepting ended in: `accepted` (the command ran and the acceptance was verified; on a document without revisions it changed nothing), `protected` (the command ran but redlines remained — revisions a password locks — and the PDF carries them as they are) or `failed` (the backend would not run the command, or ran it but the acceptance could not be verified, and the PDF was answered with the revisions as they are). Counted only for the requests that asked, so the series is absent until one does. See [Tracked changes](#tracked-changes). |
 | `docx_to_pdf.pictures` | `docx_to_pdf_pictures_total` | counter | `outcome` | Pictures changed before conversion because they were too large to decode safely: `downscaled`, `replaced` by a placeholder, or `failed` (the document was converted as it was). |
 | `docx_to_pdf.pool.size` | `docx_to_pdf_pool_size` | gauge | — | The configured number of LibreOffice instances. |
 | `docx_to_pdf.pool.instances` | `docx_to_pdf_pool_instances` | gauge | `state` | Instances now `idle`, `busy` or `starting`. `idle` at 0 for long means requests are queueing: see the wait below. |
@@ -264,6 +265,31 @@ moalhaddar/docx-to-pdf the service is compatible with (`upstream.version`).
 
 To scrape `/metrics` with the Prometheus operator, point a `ServiceMonitor` at the Service's `http` port and the path
 `/metrics`; the Helm chart has one behind `serviceMonitor.enabled`.
+
+## Tracked changes
+
+By default the PDF answers with the document's tracked changes rendered inline — the tracked insertions underlined,
+the tracked deletions struck through — as moalhaddar/docx-to-pdf renders them. A request can ask for the final text
+instead: `POST /pdf?accept_tracked_changes=true` accepts every tracked change after the document is loaded and
+before it is exported, and
+[`DOCX_TO_PDF_ACCEPT_TRACKED_CHANGES`](configuration.md#tracked-changes)`=true` does the same for every request.
+The query overrides the setting either way, so a deployment that accepts by default can still ask for one
+document's revisions as they are; anything but `true` or `false` in the query is a `400`.
+
+`docx_to_pdf.tracked_changes` counts each conversion that asked, by `outcome`:
+
+| Outcome | What it means |
+| --- | --- |
+| `accepted` | The command ran and the acceptance was verified: on a document without tracked changes it changed nothing, and the count is the same. |
+| `protected` | The command ran, but `getCommandValues(".uno:AcceptTrackChanges")` still listed redlines: revisions the backend would not accept. The PDF carries the remaining revisions as they are, and a `warn` log line says it happened. |
+| `failed` | The backend would not run the command at all, or ran it but the acceptance could not be verified (`getCommandValues` gave no text or text that is not the expected JSON). The conversion continues — the PDF is answered with the revisions rendered inline — and a `warn` log line says it happened. |
+
+A document whose revisions a password locks (Word's Restrict Editing, `w:documentProtection
+w:edit="trackedChanges" w:enforcement="1"`) is the `protected` case when the backend honours the lock:
+it opens the document with its revisions locked and refuses to touch them, so the redlines remain and the
+PDF carries the revisions as they are. What the backend does with the lock is what the
+[`a_protected_document_accepts_iff_the_deletions_are_gone`](https://github.com/oxidestack/docx-to-pdf/blob/main/tests/tracked_changes_lok.rs)
+test shows on the LibreOffice version it runs against.
 
 ## Heavy documents: what is refused and what is bounded
 

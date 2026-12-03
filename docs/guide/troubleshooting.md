@@ -47,6 +47,13 @@ form field without a file name: `curl -F document=<report.docx` (with `<`) sends
 refused, `curl -F document=@report.docx` (with `@`) sends a file. Rename the field, or make the part a file part. It
 shows in `http_server_request_duration_seconds_count{http_response_status_code="400"}`.
 
+### 400 `the accept_tracked_changes query is neither true nor false`
+
+The conversion path's `accept_tracked_changes` query is present but is not `true` or `false`: the parameter with no
+value at all (`?accept_tracked_changes`), or another word (`?accept_tracked_changes=1`). Spell the value as one of
+the two, either case, or leave the parameter out to follow `DOCX_TO_PDF_ACCEPT_TRACKED_CHANGES`. It shows in
+`http_server_request_duration_seconds_count{http_response_status_code="400"}`.
+
 ### 404 `no such path; the service converts at POST /pdf and POST /docx-to-pdf`
 
 The path does not exist. The service answers only the paths listed in [the API reference](api.md#paths): a client
@@ -346,6 +353,21 @@ whose decoded bitmap is above about 1 GiB. Save the document as DOCX, or the pic
 itself fails, the document is converted unchanged; the service logs
 `"message":"the pictures step panicked; the document is converted as it was received"` and counts
 `docx_to_pdf_pictures_total{outcome="failed"}`.
+
+### The tracked changes are still in the PDF
+
+The request asked for `accept_tracked_changes=true`, but the PDF still shows the revisions inline. The
+`Docx-To-Pdf-Tracked-Changes` response header (and the `docx_to_pdf.tracked_changes` metric) says what
+happened:
+
+- **`protected`**: the command ran but `getCommandValues(".uno:AcceptTrackChanges")` still listed redlines
+  — revisions a password locks (Word's Restrict Editing). The PDF carries them as they are, and a `warn`
+  log line says `"the tracked changes could not all be accepted"`.
+- **`failed`**: the backend would not run the command at all, or ran it but the acceptance could not be
+  verified (`getCommandValues` gave no text or text that is not the expected JSON). The PDF carries the
+  revisions as they are, and a `warn` log line says `"the tracked changes could not be accepted"`.
+- **`accepted`**: the changes were accepted; the revisions in the PDF are the final text. If the PDF still
+  looks wrong, the document may have had no tracked changes to begin with.
 
 ### The PDF is larger than expected
 
