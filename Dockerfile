@@ -10,9 +10,11 @@
 #   make image-test            image/test.sh against docx-to-pdf:dev
 #
 # Build arguments: SNAPSHOT moves LibreOffice and every package together, so a bump is a deliberate change, never a
-# side effect of a rebuild; EXTRA_FONTS=0 leaves out the broad free set beyond the packages that match
-# moalhaddar/docx-to-pdf's substitutions (only to measure its cost).
+# side effect of a rebuild; SECURITY_SNAPSHOT is trixie-security's date, never earlier than SNAPSHOT, so a security
+# fix can be taken without moving LibreOffice; EXTRA_FONTS=0 leaves out the broad free set beyond the packages that
+# match moalhaddar/docx-to-pdf's substitutions (only to measure its cost).
 ARG SNAPSHOT=20261125T023159Z
+ARG SECURITY_SNAPSHOT=20261204T051318Z
 
 # rust:1.100.0-trixie, by digest (an index: the build platform's manifest is picked).
 FROM --platform=$BUILDPLATFORM rust@sha256:223cc32ddca8f3ee90c436dbc94b6b5f052ea7f9653c5201e9612f08ad7d21b8 AS build
@@ -48,14 +50,16 @@ RUN --mount=type=cache,id=docx-to-pdf-cargo-registry,target=/usr/local/cargo/reg
 # proven on.
 FROM debian@sha256:a72b4433de1cf7d6bae0c4cee74d0547f58601a643b3375f070c51600d63b6b2
 ARG SNAPSHOT
+ARG SECURITY_SNAPSHOT
 ARG EXTRA_FONTS=1
-# Packages from one dated snapshot: trixie, its updates, its security updates and its backports. Trivy found fixed
-# Debian security advisories missing (expat), because trixie-security, a separate archive on snapshot.debian.org, was
-# not a source; it is now, at the same date, and the base image's packages are upgraded to it. LibreOffice (writer,
-# core, math, calc; no X11/GTK, no Python, no JRE) and OpenSymbol from backports (the default candidate is 25.2, so
-# backports is asked for by name); math because without it formula objects are not drawn, calc because without it an
-# embedded spreadsheet (an OLE object of class Excel.Sheet.12) draws nothing, neither its cells nor its preview
-# picture: the import builds a Calc object from the embedded workbook and keeps no replacement graphic.
+# Packages from dated snapshots: trixie, its updates and its backports at SNAPSHOT, its security updates at
+# SECURITY_SNAPSHOT. Trivy found fixed Debian security advisories missing (expat), because trixie-security, a separate
+# archive on snapshot.debian.org, was not a source; it is now, and the base image's packages are upgraded to it. Its
+# date may run ahead of SNAPSHOT's (OpenSSL 3.5.10 came after backports had moved to LibreOffice 26.8.3), never behind
+# it. LibreOffice (writer, core, math, calc; no X11/GTK, no Python, no JRE) and OpenSymbol from backports (the default
+# candidate is 25.2, so backports is asked for by name); math because without it formula objects are not drawn, calc
+# because without it an embedded spreadsheet (an OLE object of class Excel.Sheet.12) draws nothing, neither its cells
+# nor its preview picture: the import builds a Calc object from the embedded workbook and keeps no replacement graphic.
 # moalhaddar/docx-to-pdf's font families from trixie. tini is PID 1: SIGTERM reaches the binary, and an orphan of a
 # killed instance is reaped.
 # EXTRA_FONTS adds the broad free coverage moalhaddar/docx-to-pdf lacks (CJK, UI families, emoji; OFL-1.1 /
@@ -64,12 +68,13 @@ ARG EXTRA_FONTS=1
 # LibreOffice's shared extension folder, outside every profile, exists in the image. uid 10001 never creates it, but
 # the image run as root (`--user 0`) would race to: two first starts, the loser exits 1 (NameClashException). With
 # the folder present LibreOffice skips the creation.
-# DL3008: every version is pinned by SNAPSHOT, one dated snapshot.debian.org archive, not package by package.
+# DL3008: every version is pinned by SNAPSHOT and SECURITY_SNAPSHOT, dated snapshot.debian.org archives, not package
+# by package.
 # hadolint ignore=DL3008
 RUN rm -f /etc/apt/sources.list.d/* /etc/apt/sources.list \
  && printf 'Types: deb\nURIs: http://snapshot.debian.org/archive/debian/%s/\nSuites: trixie trixie-updates trixie-backports\nComponents: main\nSigned-By: /usr/share/keyrings/debian-archive-keyring.gpg\n' "$SNAPSHOT" \
       > /etc/apt/sources.list.d/snapshot.sources \
- && printf 'Types: deb\nURIs: http://snapshot.debian.org/archive/debian-security/%s/\nSuites: trixie-security\nComponents: main\nSigned-By: /usr/share/keyrings/debian-archive-keyring.gpg\n' "$SNAPSHOT" \
+ && printf 'Types: deb\nURIs: http://snapshot.debian.org/archive/debian-security/%s/\nSuites: trixie-security\nComponents: main\nSigned-By: /usr/share/keyrings/debian-archive-keyring.gpg\n' "$SECURITY_SNAPSHOT" \
       > /etc/apt/sources.list.d/snapshot-security.sources \
  && apt-get -o Acquire::Check-Valid-Until=false -o Acquire::Retries=3 update \
  && apt-get -o Acquire::Retries=3 upgrade -y --no-install-recommends \

@@ -63,6 +63,7 @@
       managerFilePatterns: ['/^Dockerfile$/', '/^tools/ci/test-deps\\.sh$/', '/^image/test\\.sh$/'],
       matchStrings: [
         'ARG SNAPSHOT=(?<currentValue>\\d{8}T\\d{6}Z)',
+        'ARG SECURITY_SNAPSHOT=(?<currentValue>\\d{8}T\\d{6}Z)',
         'SNAPSHOT=\\$\\{SNAPSHOT:-(?<currentValue>\\d{8}T\\d{6}Z)\\}',
         'snapshot\\.debian\\.org/archive/debian/(?<currentValue>\\d{8}T\\d{6}Z)/',
       ],
