@@ -1,8 +1,9 @@
 //! A conversion: the received document, named by its sniffed format, goes to a pool instance as a file in the
 //! conversion's temporary directory; the instance loads it (no lock file, input untouched: `UseLocking=false` and
-//! LOK's forced headless mode, since LOK's load cannot ask for `ReadOnly` or `Hidden`) and stores it with
-//! `writer_pdf_Export` as a PDF in the same directory. The directory is the [`ReceivedDocument`]'s and goes with it
-//! on every path, a dropped request included.
+//! LOK's forced headless mode, since LOK's load cannot ask for `ReadOnly` or `Hidden`), runs
+//! `.uno:AcceptAllTrackedChanges` on the loaded document when the request asked for its revisions to be accepted,
+//! and stores it with `writer_pdf_Export` as a PDF in the same directory. The directory is the
+//! [`ReceivedDocument`]'s and goes with it on every path, a dropped request included.
 //!
 //! A converted PDF is answered from its file, never held in memory, since memory is the service's first priority: its
 //! `%PDF-` header is checked from the file's first bytes before the answer begins, then the body streams the file a
@@ -34,7 +35,7 @@ use tracing_opentelemetry::OpenTelemetrySpanExt as _;
 
 use crate::allowlist::Format;
 use crate::instance::driver::ConvertError;
-use crate::instance::protocol::Answer;
+use crate::instance::protocol::{AcceptOutcome, Answer};
 use crate::pool::{AcquireError, Conversion, Pool, PoolError};
 use crate::problem::Problem;
 use crate::upload::ReceivedDocument;
@@ -117,10 +118,12 @@ pub struct Conversions {
     count: Counter<u64>,
     duration: Histogram<f64>,
     pdf_size: Histogram<u64>,
+    tracked_changes: Counter<u64>,
 }
 
 impl Conversions {
-    /// Registers `docx_to_pdf.conversions`, `docx_to_pdf.conversion.duration` and `docx_to_pdf.pdf.size`.
+    /// Registers `docx_to_pdf.conversions`, `docx_to_pdf.conversion.duration`, `docx_to_pdf.pdf.size` and
+    /// `docx_to_pdf.tracked_changes`.
     pub fn new(meter: &Meter) -> Self {
         Self {
             count: meter
@@ -142,12 +145,34 @@ impl Conversions {
                 .with_description("Size of each answered PDF")
                 .with_boundaries(SIZE_BUCKETS.to_vec())
                 .build(),
+            tracked_changes: meter
+                .u64_counter("docx_to_pdf.tracked_changes")
+                .with_description(
+                    "Tracked changes asked to be accepted, by what accepting ended in; counted only for the \
+                     requests that asked",
+                )
+                .build(),
         }
     }
 
     /// A document refused by the allowlist: `outcome` = `unsupported`, no duration (the backend never ran).
     pub fn unsupported(&self) {
         self.count.add(1, &attributes(Outcome::Unsupported, false));
+    }
+
+    /// Counts `docx_to_pdf.tracked_changes`: one request that asked for the document's tracked changes to be
+    /// accepted, by what accepting ended in. `accepted` is the backend's word for the command, not whether the
+    /// document had revisions: a document without tracked changes dispatches the command and changes nothing.
+    /// `protected` means redlines remained after the command (revisions a password locks); `failed` means the
+    /// backend would not run the command at all.
+    fn tracked(&self, outcome: AcceptOutcome) {
+        let label = match outcome {
+            AcceptOutcome::Accepted => "accepted",
+            AcceptOutcome::Protected => "protected",
+            AcceptOutcome::Failed => "failed",
+        };
+        self.tracked_changes
+            .add(1, &[KeyValue::new("outcome", label)]);
     }
 
     fn end(&self, outcome: Outcome, retried: bool, duration: Duration) {
@@ -158,13 +183,15 @@ impl Conversions {
         );
     }
 
-    /// Converts `document` of `format` on `pool`: the PDF, answered from its file in `document`'s directory,
+    /// Converts `document` of `format` on `pool`, accepting its tracked changes first when
+    /// `accept_tracked_changes` asks for it: the PDF, answered from its file in `document`'s directory,
     /// or the problem to answer (`document` and its directory dropped with it).
     pub async fn convert(
         &self,
         pool: &Pool,
         document: ReceivedDocument,
         format: Format,
+        accept_tracked_changes: bool,
     ) -> Result<Pdf, Problem> {
         let input = document
             .directory()
@@ -181,7 +208,7 @@ impl Conversions {
             began_at: SystemTime::now(),
             ended: false,
         };
-        let converted = pool.convert(&input, &output).await;
+        let converted = pool.convert(&input, &output, accept_tracked_changes).await;
         let pdf = pending.finish(converted, &output).await?;
         Ok(Pdf {
             file: pdf.file,
@@ -218,7 +245,24 @@ impl Pending<'_> {
         let now = SystemTime::now();
         let (outcome, retried, duration, answer) = match converted {
             Ok(Conversion { answer, retried }) => match answer {
-                Answer::Converted { load, export } => {
+                Answer::Converted {
+                    load,
+                    export,
+                    accepted,
+                } => {
+                    if let Some(outcome) = accepted {
+                        self.conversions.tracked(outcome);
+                        match outcome {
+                            AcceptOutcome::Protected => tracing::warn!(
+                                "the tracked changes could not all be accepted (some are protected); \
+                                 the PDF carries the remaining revisions as they are"
+                            ),
+                            AcceptOutcome::Failed => tracing::warn!(
+                                "the tracked changes could not be accepted; the PDF carries them as they are"
+                            ),
+                            AcceptOutcome::Accepted => {}
+                        }
+                    }
                     // The answer comes as the export ends; the load ended where the export began.
                     let export_began = self.not_before(now.checked_sub(export));
                     let load_began = self.not_before(export_began.checked_sub(load));

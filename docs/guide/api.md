@@ -55,7 +55,35 @@ The request is `multipart/form-data` with the document in a **file part named `d
   more, for the multipart framing and other fields.
 
 The answer to a converted document is `200` with `Content-Type: application/pdf`, a `Content-Length`, and the PDF as
-the body. Nothing else in the request changes the PDF: there are no options.
+the body. Nothing else in the request changes the PDF, with one exception: the `accept_tracked_changes` query.
+
+### Accepting tracked changes
+
+A document with tracked changes (revisions) converts with them rendered inline by default — the tracked insertions
+underlined, the tracked deletions struck through — as moalhaddar/docx-to-pdf renders them. The
+`accept_tracked_changes` query asks for the final text instead: every tracked change is accepted after the document
+is loaded and before it is exported.
+
+```sh
+curl -sS -D - -o report.pdf -F document=@report.docx 'http://localhost:8080/pdf?accept_tracked_changes=true'
+```
+
+```http
+HTTP/1.1 200 OK
+content-type: application/pdf
+content-length: <bytes>
+```
+
+- **`true` or `false`, either case.** `true` accepts every tracked change; `false` keeps them as they are. Anything
+  else — the parameter without a value, or another word — is a `400`
+  (`the accept_tracked_changes query is neither true nor false`).
+- **Absent, the service's setting answers**
+  ([`DOCX_TO_PDF_ACCEPT_TRACKED_CHANGES`](configuration.md#tracked-changes), off by default), and the query
+  overrides it either way, for that one request.
+- On a document without tracked changes the command changes nothing: the same PDF, and the acceptance is counted
+  as `accepted` all the same ([Operations: Tracked changes](operations.md#tracked-changes)). If the backend refuses
+  to run the command, or runs it but redlines remain (revisions a password locks), the conversion continues and the
+  PDF carries the revisions as they are; the acceptance is counted as `failed` or `protected`.
 
 ### The formats accepted
 
@@ -148,6 +176,7 @@ A client should decide by the status. The `detail` tells a person which situatio
 | 400 | `the body is not multipart/form-data with a boundary` | The request has no `Content-Type`, another one, or a multipart one without a boundary. |
 | 400 | `the multipart body is malformed` | The multipart body cannot be parsed, or ends before its closing boundary. |
 | 400 | `the body has no file part named "document"` | No part is a file part named `document`. |
+| 400 | `the accept_tracked_changes query is neither true nor false` | The conversion path's `accept_tracked_changes` query is present but is not `true` or `false` (either case): no value, or another word. See [Accepting tracked changes](#accepting-tracked-changes). |
 | 404 | `no such path; the service converts at POST /pdf and POST /docx-to-pdf` | The path is not one of those in [Paths](#paths). |
 | 405 | `this path does not take this method; see Allow` | The path exists but not with this method; `Allow` names the ones it takes. A `HEAD` to a conversion path gets this status with no body. |
 | 408 | `no part of the request arrived within the idle limit` | No byte of the request's head or body arrived for [`DOCX_TO_PDF_IDLE_TIMEOUT`](configuration.md#server) (2 minutes by default). The answer carries `Connection: close` and the connection is closed. |

@@ -267,15 +267,22 @@ impl Instance {
         self.state == State::Idle
     }
 
-    /// Converts `input` to a PDF at `output` (absolute paths). `Ok` is the instance's answer, including its
-    /// typed failures; `Err` is a conversion that got no answer.
-    pub async fn convert(&mut self, input: &Path, output: &Path) -> Result<Answer, ConvertError> {
+    /// Converts `input` to a PDF at `output` (absolute paths), asking for the tracked changes to be accepted
+    /// first when `accept_tracked_changes` does. `Ok` is the instance's answer, including its typed failures;
+    /// `Err` is a conversion that got no answer.
+    pub async fn convert(
+        &mut self,
+        input: &Path,
+        output: &Path,
+        accept_tracked_changes: bool,
+    ) -> Result<Answer, ConvertError> {
         if self.state != State::Idle {
             return Err(ConvertError::Unusable);
         }
         let request = Request::Convert {
             input: input.to_path_buf(),
             output: output.to_path_buf(),
+            accept_tracked_changes,
         }
         .encode()
         .map_err(ConvertError::Request)?;
@@ -478,21 +485,28 @@ mod tests {
     async fn it_answers_conversions_with_typed_answers_and_stays_usable() {
         let profiles = tempfile::tempdir().unwrap();
         let mut instance = start(profiles.path()).await;
-        let answer = instance.convert(&input("good"), &output()).await.unwrap();
+        let answer = instance
+            .convert(&input("good"), &output(), false)
+            .await
+            .unwrap();
         assert_eq!(
             answer,
             Answer::Converted {
                 load: Duration::from_millis(1),
-                export: Duration::from_millis(2)
+                export: Duration::from_millis(2),
+                accepted: None
             }
         );
         let answer = instance
-            .convert(&input("corrupt"), &output())
+            .convert(&input("corrupt"), &output(), false)
             .await
             .unwrap();
         assert!(matches!(answer, Answer::NotLoaded(_)), "{answer:?}");
         assert!(instance.is_usable());
-        let answer = instance.convert(&input("good"), &output()).await.unwrap();
+        let answer = instance
+            .convert(&input("good"), &output(), false)
+            .await
+            .unwrap();
         assert!(matches!(answer, Answer::Converted { .. }));
         instance.kill().await;
     }
@@ -517,7 +531,7 @@ mod tests {
             tokio::time::sleep(Duration::from_millis(200)).await;
             kill_group(pid);
         });
-        let died = instance.convert(&input("slow"), &output()).await;
+        let died = instance.convert(&input("slow"), &output(), false).await;
         killer.await.unwrap();
         match died {
             Err(ConvertError::Dead(Some(status))) => {
@@ -529,7 +543,7 @@ mod tests {
         assert!(group_gone(pid).await);
         assert!(!profile.exists());
         assert!(matches!(
-            instance.convert(&input("good"), &output()).await,
+            instance.convert(&input("good"), &output(), false).await,
             Err(ConvertError::Unusable)
         ));
     }
@@ -539,7 +553,7 @@ mod tests {
         let profiles = tempfile::tempdir().unwrap();
         let mut instance = start(profiles.path()).await;
         let (pid, profile) = (instance.pid(), instance.profile_dir().to_path_buf());
-        match instance.convert(&input("exit"), &output()).await {
+        match instance.convert(&input("exit"), &output(), false).await {
             Err(ConvertError::Dead(Some(status))) => assert_eq!(status.code(), Some(7)),
             other => panic!("expected a dead instance, got {other:?}"),
         }
@@ -562,7 +576,7 @@ mod tests {
         let (pid, profile) = (instance.pid(), instance.profile_dir().to_path_buf());
         let died = tokio::time::timeout(
             Duration::from_secs(10),
-            instance.convert(&input("good"), &output()),
+            instance.convert(&input("good"), &output(), false),
         )
         .await
         .expect("the exit was not noticed");
@@ -579,7 +593,7 @@ mod tests {
         let profiles = tempfile::tempdir().unwrap();
         let mut instance = start(profiles.path()).await;
         let (pid, profile) = (instance.pid(), instance.profile_dir().to_path_buf());
-        let answer = instance.convert(&input("garbage"), &output()).await;
+        let answer = instance.convert(&input("garbage"), &output(), false).await;
         assert!(
             matches!(answer, Err(ConvertError::BadAnswer(_))),
             "{answer:?}"
@@ -594,13 +608,13 @@ mod tests {
         let mut instance = start(profiles.path()).await;
         let timed_out = tokio::time::timeout(
             Duration::from_millis(100),
-            instance.convert(&input("slow"), &output()),
+            instance.convert(&input("slow"), &output(), false),
         )
         .await;
         assert!(timed_out.is_err());
         assert!(!instance.is_usable());
         assert!(matches!(
-            instance.convert(&input("good"), &output()).await,
+            instance.convert(&input("good"), &output(), false).await,
             Err(ConvertError::Unusable)
         ));
         instance.kill().await;
@@ -611,7 +625,7 @@ mod tests {
         let profiles = tempfile::tempdir().unwrap();
         let mut instance = start(profiles.path()).await;
         let refused = instance
-            .convert(Path::new("/tmp/a\nb.docx"), &output())
+            .convert(Path::new("/tmp/a\nb.docx"), &output(), false)
             .await;
         assert!(matches!(refused, Err(ConvertError::Request(_))));
         assert!(instance.is_usable());

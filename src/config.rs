@@ -95,6 +95,10 @@ pub const MAX_DOCUMENT_SIZE_VARIABLES: &[&str] = &["DOCX_TO_PDF_MAX_DOCUMENT_SIZ
 /// standard output still sees its requests.
 pub const DEFAULT_ACCESS_LOG: bool = true;
 
+/// Whether tracked changes are accepted when nothing sets it: off, the drop-in's behaviour — the PDF carries the
+/// revisions rendered inline, as moalhaddar/docx-to-pdf renders them.
+pub const DEFAULT_ACCEPT_TRACKED_CHANGES: bool = false;
+
 /// What the service reads at start.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Config {
@@ -147,6 +151,10 @@ pub struct Config {
     /// `DOCX_TO_PDF_ACCESS_LOG`, `true` or `false`, else [`DEFAULT_ACCESS_LOG`]: one `info` line on standard
     /// output when a request ends; the probes' lines are `debug`.
     pub access_log: bool,
+    /// `DOCX_TO_PDF_ACCEPT_TRACKED_CHANGES`, `true` or `false`, else [`DEFAULT_ACCEPT_TRACKED_CHANGES`]:
+    /// whether every document's tracked changes are accepted before the export. A request's
+    /// `accept_tracked_changes` query overrides it, either way.
+    pub accept_tracked_changes: bool,
     /// Where each instance's temporary profile directory is made: the system's temporary directory
     /// (`TMPDIR`).
     pub profiles_dir: PathBuf,
@@ -403,9 +411,18 @@ impl Config {
             None => DEFAULT_ACCESS_LOG,
         };
 
+        let accept_tracked_changes = match get("DOCX_TO_PDF_ACCEPT_TRACKED_CHANGES") {
+            Some((variable, value)) => parse_bool(&value).ok_or_else(|| ConfigError {
+                variable,
+                reason: format!("{value:?} is not true or false"),
+            })?,
+            None => DEFAULT_ACCEPT_TRACKED_CHANGES,
+        };
+
         Ok(Self {
             port,
             access_log,
+            accept_tracked_changes,
             probe_port,
             pdf_max_image_dpi,
             shutdown_grace,
@@ -536,6 +553,24 @@ mod tests {
         for bad in ["0", "yes", "off"] {
             let e = config(&[("DOCX_TO_PDF_ACCESS_LOG", bad)]).unwrap_err();
             assert_eq!(e.variable, "DOCX_TO_PDF_ACCESS_LOG");
+        }
+    }
+
+    #[test]
+    fn tracked_changes_are_not_accepted_unless_the_service_is_set_to_them() {
+        assert!(!config(&[]).unwrap().accept_tracked_changes);
+        for (value, on) in [("true", true), ("TRUE", true), ("False", false)] {
+            assert_eq!(
+                config(&[("DOCX_TO_PDF_ACCEPT_TRACKED_CHANGES", value)])
+                    .unwrap()
+                    .accept_tracked_changes,
+                on,
+                "{value}"
+            );
+        }
+        for bad in ["1", "on", "yes"] {
+            let e = config(&[("DOCX_TO_PDF_ACCEPT_TRACKED_CHANGES", bad)]).unwrap_err();
+            assert_eq!(e.variable, "DOCX_TO_PDF_ACCEPT_TRACKED_CHANGES");
         }
     }
 
