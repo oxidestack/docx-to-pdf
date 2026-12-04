@@ -12,6 +12,15 @@ required, Features, Bug fixes, Performance and Other changes. The versions follo
 The changes since the last release are the release notes of the commits after its tag; a release gathers them into
 its section below.
 
+## [1.3.4] - 2026-12-04
+
+### Other changes
+
+- The image takes Debian's security updates from the snapshot of 4 December 2026, which fixes CVE-2026-107494 and CVE-2026-124709 in OpenSSL. LibreOffice stays at 26.8.2.2. (deps, 3dc0aca)
+- The binary is built with Rust 1.100.1. (deps, 5bb75ac)
+
+[1.3.4]: https://github.com/oxidestack/docx-to-pdf/compare/v1.3.3...v1.3.4
+
 ## [1.3.3] - 2026-11-27
 
 A security update of the image: it fixes CVE-2026-124851 (HIGH) in zstd, which image scanners report in 1.3.2.
