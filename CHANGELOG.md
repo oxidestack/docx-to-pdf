@@ -14,6 +14,10 @@ its section below.
 
 ## [1.3.4] - 2026-12-04
 
+A security update of the image: it fixes CVE-2026-107494 and CVE-2026-124709 (HIGH) in OpenSSL, which image scanners
+report in 1.3.3. LibreOffice stays at 26.8.2.2 and the binary is now built with Rust 1.100.1; nothing else changes for
+a running service. The image and the chart upgrade in place from 1.3.3.
+
 ### Other changes
 
 - The image takes Debian's security updates from the snapshot of 4 December 2026, which fixes CVE-2026-107494 and CVE-2026-124709 in OpenSSL. LibreOffice stays at 26.8.2.2. (deps, 3dc0aca)
