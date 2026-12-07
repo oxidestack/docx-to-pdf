@@ -13,8 +13,8 @@
 # side effect of a rebuild; SECURITY_SNAPSHOT is trixie-security's date, never earlier than SNAPSHOT, so a security
 # fix can be taken without moving LibreOffice; EXTRA_FONTS=0 leaves out the broad free set beyond the packages that
 # match moalhaddar/docx-to-pdf's substitutions (only to measure its cost).
-ARG SNAPSHOT=20261125T023159Z
-ARG SECURITY_SNAPSHOT=20261204T051318Z
+ARG SNAPSHOT=20261207T024029Z
+ARG SECURITY_SNAPSHOT=20261207T024029Z
 
 # rust:1.100.1-trixie, by digest (an index: the build platform's manifest is picked).
 FROM --platform=$BUILDPLATFORM rust@sha256:6dcfb310c01d394058c01a3ab1ce8aea6a6c2b837ec4a8d0ce388251d7abcfc5 AS build
