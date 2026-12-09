@@ -644,15 +644,22 @@ impl Pool {
         }
     }
 
-    /// Converts `input` to a PDF at `output` on a borrowed instance; if that instance dies during the
+    /// Converts `input` to a PDF at `output` on a borrowed instance, accepting the tracked changes first when
+    /// `accept_tracked_changes` asks for it; if that instance dies during the
     /// conversion it is replaced in the background and the conversion is retried once on another instance
     /// (upstream's one retry, kept), which waits for one like any borrower. Each attempt is bounded by
     /// the conversion timeout: past it the instance is retired with the reason `timeout` and the answer is
     /// [`PoolError::Timeout`]. Each is watched against the hard memory limit: past it the instance is retired
     /// with the reason `memory_limit` and the answer is [`PoolError::MemoryLimit`], with no retry, since the
     /// same document would only kill another instance.
-    pub async fn convert(&self, input: &Path, output: &Path) -> Result<Conversion, PoolError> {
-        self.convert_as(Borrower::Client, input, output).await
+    pub async fn convert(
+        &self,
+        input: &Path,
+        output: &Path,
+        accept_tracked_changes: bool,
+    ) -> Result<Conversion, PoolError> {
+        self.convert_as(Borrower::Client, input, output, accept_tracked_changes)
+            .await
     }
 
     async fn convert_as(
@@ -660,9 +667,13 @@ impl Pool {
         borrower: Borrower,
         input: &Path,
         output: &Path,
+        accept_tracked_changes: bool,
     ) -> Result<Conversion, PoolError> {
         let mut lease = self.acquire_as(borrower).await?;
-        match self.attempt(&mut lease, input, output).await {
+        match self
+            .attempt(&mut lease, input, output, accept_tracked_changes)
+            .await
+        {
             Err(ConvertError::Dead(status)) => {
                 tracing::warn!(
                     instance_pid = lease.pid(),
@@ -671,7 +682,9 @@ impl Pool {
                 );
                 drop(lease);
                 let mut lease = self.acquire_as(borrower).await?;
-                let answer = self.attempt(&mut lease, input, output).await;
+                let answer = self
+                    .attempt(&mut lease, input, output, accept_tracked_changes)
+                    .await;
                 if answer.is_err()
                     && let Some(cut) = self.cut_short(&mut lease)
                 {
@@ -701,6 +714,7 @@ impl Pool {
         lease: &mut Lease,
         input: &Path,
         output: &Path,
+        accept_tracked_changes: bool,
     ) -> Result<Answer, ConvertError> {
         enum Ended {
             Answered(Result<Answer, ConvertError>),
@@ -711,7 +725,10 @@ impl Pool {
         let limit = self.inner.limits.hard_memory;
         let pid = lease.pid();
         let ended = {
-            let converted = tokio::time::timeout(timeout, lease.convert(input, output));
+            let converted = tokio::time::timeout(
+                timeout,
+                lease.convert(input, output, accept_tracked_changes),
+            );
             tokio::select! {
                 biased;
                 converted = converted => match converted {
@@ -875,9 +892,12 @@ impl Reservation {
         self.pool.inner.settings.size
     }
 
-    /// [`Pool::convert`] for the probe: refused to no one, and with no queue limit.
+    /// [`Pool::convert`] for the probe: refused to no one, and with no queue limit. The platform is measured
+    /// on the conversion as it is today, so the tracked changes are never accepted here.
     pub async fn convert(&self, input: &Path, output: &Path) -> Result<Conversion, PoolError> {
-        self.pool.convert_as(Borrower::Probe, input, output).await
+        self.pool
+            .convert_as(Borrower::Probe, input, output, false)
+            .await
     }
 }
 
@@ -1217,16 +1237,24 @@ impl Lease {
         self.slot
     }
 
-    /// Converts on the borrowed instance. A dead instance ([`ConvertError::Dead`]) or garbage
+    /// Converts on the borrowed instance, accepting the tracked changes first when `accept_tracked_changes`
+    /// asks for it. A dead instance ([`ConvertError::Dead`]) or garbage
     /// ([`ConvertError::BadAnswer`]) retires it with the reason `crash` when the lease is dropped; a call
     /// cancelled before its answer (a timeout around it, a dropped request) leaves it to be killed then.
-    pub async fn convert(&mut self, input: &Path, output: &Path) -> Result<Answer, ConvertError> {
+    pub async fn convert(
+        &mut self,
+        input: &Path,
+        output: &Path,
+        accept_tracked_changes: bool,
+    ) -> Result<Answer, ConvertError> {
         let instance = self.instance.as_mut().expect("a lease holds its instance");
         let pid = instance.pid();
         crate::process_metrics::reset_peak_of(pid);
         self.peak_pending = true;
         self.in_flight = true;
-        let answered = instance.convert(input, output).await;
+        let answered = instance
+            .convert(input, output, accept_tracked_changes)
+            .await;
         self.in_flight = false;
         self.record_peak();
         if answered.is_ok() {

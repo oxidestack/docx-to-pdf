@@ -30,7 +30,7 @@ fn script(markers: &Path) -> String {
         test -d "$1" || exit 9
         printf 'ready\t1\t%s\n' "$$"
         tab="$(printf '\t')"
-        while IFS="$tab" read -r cmd input output; do
+        while IFS="$tab" read -r cmd input output flags; do
             : > '{markers}/started'
             case "$(cat "$input")" in
                 *BROKEN*) printf 'not_loaded\tGeneral Error\n' ;;
@@ -44,8 +44,16 @@ fn script(markers: &Path) -> String {
                     {{ printf '%%PDF-1.4\n'; head -c "$n" /dev/zero; }} > "$output"
                     printf 'ok\t1\t1\n' ;;
                 *)
-                    printf '%%PDF-1.4\n%% input=%s output-dir=%s\n%% pid=%s\n%%%%EOF\n' "$input" "$(dirname "$output")" "$$" > "$output"
-                    printf 'ok\t3\t4\n' ;;
+                    printf '%%PDF-1.4\n%% input=%s output-dir=%s\n%% flags=%s\n%% pid=%s\n%%%%EOF\n' "$input" "$(dirname "$output")" "${{flags:-}}" "$$" > "$output"
+                    if [ -n "$flags" ]; then
+                        case "$(cat "$input")" in
+                            *NOACCEPT*) printf 'ok\t3\t4\taccept_failed\n' ;;
+                            *PROTECTED*) printf 'ok\t3\t4\tprotected\n' ;;
+                            *) printf 'ok\t3\t4\taccepted\n' ;;
+                        esac
+                    else
+                        printf 'ok\t3\t4\n'
+                    fi ;;
             esac
         done
         "#,
@@ -124,12 +132,16 @@ impl Service {
     }
 
     fn request(document: &[u8]) -> Request<Body> {
+        Self::request_to("/pdf", document)
+    }
+
+    fn request_to(path: &str, document: &[u8]) -> Request<Body> {
         let mut body = b"--B0015\r\nContent-Disposition: form-data; name=\"document\"; filename=\"a.docx\"\r\n\r\n".to_vec();
         body.extend_from_slice(document);
         body.extend_from_slice(b"\r\n--B0015--\r\n");
         Request::builder()
             .method(Method::POST)
-            .uri("/pdf")
+            .uri(path)
             .header("content-type", "multipart/form-data; boundary=B0015")
             .header("origin", "http://a.example")
             .body(Body::from(body))
@@ -137,10 +149,18 @@ impl Service {
     }
 
     async fn post(&self, document: &[u8]) -> (StatusCode, axum::http::HeaderMap, Vec<u8>) {
+        self.post_at("/pdf", document).await
+    }
+
+    async fn post_at(
+        &self,
+        path: &str,
+        document: &[u8],
+    ) -> (StatusCode, axum::http::HeaderMap, Vec<u8>) {
         let response = self
             .app
             .clone()
-            .oneshot(Self::request(document))
+            .oneshot(Self::request_to(path, document))
             .await
             .unwrap();
         let status = response.status();
@@ -801,4 +821,236 @@ async fn an_output_that_is_not_a_pdf_is_500_before_any_byte_of_it_is_sent() {
     assert!(service.spooled().is_empty(), "{:?}", service.spooled());
     let metrics = service.metrics().await;
     assert_eq!(conversions(&metrics, "error"), 1.0, "{metrics}");
+}
+
+/// The `accept_tracked_changes` query reaches the instance (a fourth field on its request line), the
+/// instance's acceptance comes back on its answer, and the acceptance is counted once.
+#[tokio::test]
+async fn a_query_asking_for_tracked_changes_reaches_the_instance_and_is_counted() {
+    let service = Service::start(1).await;
+    let (status, _, body) = service
+        .post_at("/pdf?accept_tracked_changes=true", b"{\\rtf1 hello}")
+        .await;
+    assert_eq!(status, StatusCode::OK, "{}", String::from_utf8_lossy(&body));
+    let text = String::from_utf8_lossy(&body);
+    assert!(
+        text.contains("flags=accept-tracked-changes"),
+        "the instance's request line had no fourth field: {text}"
+    );
+    let metrics = service.metrics().await;
+    assert_eq!(
+        sample(
+            &metrics,
+            "docx_to_pdf_tracked_changes_total",
+            &[r#"outcome="accepted""#]
+        ),
+        Some(1.0),
+        "{metrics}"
+    );
+    assert_eq!(conversions(&metrics, "success"), 1.0, "{metrics}");
+}
+
+/// Without the query the instance's request line is as it was, and nothing is counted: the
+/// `docx_to_pdf.tracked_changes` counter appears only for the requests that asked.
+#[tokio::test]
+async fn without_the_query_nothing_is_asked_and_nothing_is_counted() {
+    let service = Service::start(1).await;
+    let (status, _, body) = service.post(b"{\\rtf1 hello}").await;
+    assert_eq!(status, StatusCode::OK, "{}", String::from_utf8_lossy(&body));
+    let text = String::from_utf8_lossy(&body);
+    assert!(
+        !text.contains("flags=accept-tracked-changes"),
+        "the instance was asked without the query: {text}"
+    );
+    let metrics = service.metrics().await;
+    assert!(
+        !metrics
+            .lines()
+            .any(|l| l.starts_with("docx_to_pdf_tracked_changes_total")),
+        "{metrics}"
+    );
+}
+
+/// An acceptance the backend refuses does not fail the conversion: the PDF is answered with its revisions
+/// as they are, the acceptance is counted as `failed`, and a log line says so.
+#[tokio::test]
+async fn an_acceptance_the_backend_refuses_is_counted_failed_and_the_pdf_is_answered() {
+    let log = Captured::global();
+    let service = Service::start(1).await;
+    let (status, _, body) = service
+        .post_at("/pdf?accept_tracked_changes=true", b"{\\rtf1 NOACCEPT}")
+        .await;
+    assert_eq!(status, StatusCode::OK, "{}", String::from_utf8_lossy(&body));
+    let metrics = service.metrics().await;
+    assert_eq!(
+        sample(
+            &metrics,
+            "docx_to_pdf_tracked_changes_total",
+            &[r#"outcome="failed""#]
+        ),
+        Some(1.0),
+        "{metrics}"
+    );
+    assert_eq!(conversions(&metrics, "success"), 1.0, "{metrics}");
+    let log = log.text();
+    assert!(
+        log.contains("the tracked changes could not be accepted"),
+        "{log}"
+    );
+}
+
+/// When the command runs but redlines remain (revisions a password locks), the acceptance is counted as
+/// `protected`: the PDF is answered with the remaining revisions as they are, and a log line says so.
+#[tokio::test]
+async fn a_protected_document_is_counted_protected_and_the_pdf_is_answered() {
+    let log = Captured::global();
+    let service = Service::start(1).await;
+    let (status, _, body) = service
+        .post_at("/pdf?accept_tracked_changes=true", b"{\\rtf1 PROTECTED}")
+        .await;
+    assert_eq!(status, StatusCode::OK, "{}", String::from_utf8_lossy(&body));
+    let metrics = service.metrics().await;
+    assert_eq!(
+        sample(
+            &metrics,
+            "docx_to_pdf_tracked_changes_total",
+            &[r#"outcome="protected""#]
+        ),
+        Some(1.0),
+        "{metrics}"
+    );
+    assert_eq!(conversions(&metrics, "success"), 1.0, "{metrics}");
+    let log = log.text();
+    assert!(
+        log.contains("the tracked changes could not all be accepted"),
+        "{log}"
+    );
+}
+
+/// `DOCX_TO_PDF_ACCEPT_TRACKED_CHANGES` accepts for every request; a request's query overrides it,
+/// either way.
+#[tokio::test]
+async fn the_service_setting_accepts_for_every_request_and_the_query_overrides_it() {
+    let dir = tempfile::tempdir().unwrap();
+    for sub in ["profiles", "markers", "spool"] {
+        std::fs::create_dir(dir.path().join(sub)).unwrap();
+    }
+    let telemetry = TelemetryBuilder::new().build().unwrap();
+    let readiness = Readiness::new();
+    let config = docx_to_pdf::config::Config::from_lookup(|name| {
+        (name == "DOCX_TO_PDF_ACCEPT_TRACKED_CHANGES").then(|| "true".to_owned())
+    })
+    .unwrap();
+    let launcher = Launcher::with_args(
+        "/bin/sh",
+        [
+            "-c".to_string(),
+            script(&dir.path().join("markers")),
+            "sh".to_string(),
+        ],
+        dir.path().join("profiles"),
+    );
+    let pool = Pool::start_with_limits(
+        launcher,
+        PoolSettings {
+            size: 1,
+            wait_timeout: Duration::from_millis(300),
+            max_waiting: 32,
+            start_timeout: Duration::from_secs(10),
+        },
+        InstanceLimits::default(),
+        readiness.clone(),
+        &telemetry.meter(),
+    )
+    .await
+    .unwrap();
+    let mut upload = Upload::new(1024 * 1024);
+    upload.spool_root = dir.path().join("spool");
+    let state = AppState::from_config(readiness, &telemetry, &config).with_upload(upload);
+    state.set_pool(pool.clone());
+    let app = router(state);
+    let service = Service {
+        app,
+        dir,
+        _telemetry: telemetry,
+        pool,
+    };
+
+    // No query: the setting accepts.
+    let (status, _, body) = service.post(b"{\\rtf1 hello}").await;
+    assert_eq!(status, StatusCode::OK, "{}", String::from_utf8_lossy(&body));
+    assert!(
+        String::from_utf8_lossy(&body).contains("flags=accept-tracked-changes"),
+        "the setting did not reach the instance"
+    );
+
+    // The query turns it off for that one request, and nothing is counted for it.
+    let (status, _, body) = service
+        .post_at("/pdf?accept_tracked_changes=false", b"{\\rtf1 hello}")
+        .await;
+    assert_eq!(status, StatusCode::OK, "{}", String::from_utf8_lossy(&body));
+    assert!(
+        !String::from_utf8_lossy(&body).contains("flags=accept-tracked-changes"),
+        "the query did not override the setting"
+    );
+    let metrics = service.metrics().await;
+    assert_eq!(
+        sample(
+            &metrics,
+            "docx_to_pdf_tracked_changes_total",
+            &[r#"outcome="accepted""#]
+        ),
+        Some(1.0),
+        "only the request that asked is counted: {metrics}"
+    );
+}
+
+/// A request that asks for the tracked changes to be accepted gets a `Docx-To-Pdf-Tracked-Changes` header
+/// that says what accepting ended in; a request that does not ask gets no header. The header is the
+/// HTTP-seam view of the outcome the metric and the log lines already carry.
+#[tokio::test]
+async fn a_flagged_request_carries_the_tracked_changes_header_and_an_unflagged_one_does_not() {
+    let service = Service::start(1).await;
+
+    // Accepted.
+    let (status, headers, body) =
+        service.post_at("/pdf?accept_tracked_changes=true", b"{\\rtf1 hello}").await;
+    assert_eq!(status, StatusCode::OK, "{}", String::from_utf8_lossy(&body));
+    assert_eq!(
+        headers.get("docx-to-pdf-tracked-changes").map(|v| v.to_str().unwrap()),
+        Some("accepted"),
+        "{:?}",
+        headers
+    );
+
+    // Protected.
+    let (status, headers, body) =
+        service.post_at("/pdf?accept_tracked_changes=true", b"{\\rtf1 PROTECTED}").await;
+    assert_eq!(status, StatusCode::OK, "{}", String::from_utf8_lossy(&body));
+    assert_eq!(
+        headers.get("docx-to-pdf-tracked-changes").map(|v| v.to_str().unwrap()),
+        Some("protected"),
+        "{:?}",
+        headers
+    );
+
+    // Failed.
+    let (status, headers, body) =
+        service.post_at("/pdf?accept_tracked_changes=true", b"{\\rtf1 NOACCEPT}").await;
+    assert_eq!(status, StatusCode::OK, "{}", String::from_utf8_lossy(&body));
+    assert_eq!(
+        headers.get("docx-to-pdf-tracked-changes").map(|v| v.to_str().unwrap()),
+        Some("failed"),
+        "{:?}",
+        headers
+    );
+
+    // Without the query: no header.
+    let (status, headers, body) = service.post(b"{\\rtf1 hello}").await;
+    assert_eq!(status, StatusCode::OK, "{}", String::from_utf8_lossy(&body));
+    assert!(
+        headers.get("docx-to-pdf-tracked-changes").is_none(),
+        "an unflagged request carries the header: {:?}",
+        headers
+    );
 }

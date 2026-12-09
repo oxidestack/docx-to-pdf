@@ -1,8 +1,9 @@
 //! A conversion: the received document, named by its sniffed format, goes to a pool instance as a file in the
 //! conversion's temporary directory; the instance loads it (no lock file, input untouched: `UseLocking=false` and
-//! LOK's forced headless mode, since LOK's load cannot ask for `ReadOnly` or `Hidden`) and stores it with
-//! `writer_pdf_Export` as a PDF in the same directory. The directory is the [`ReceivedDocument`]'s and goes with it
-//! on every path, a dropped request included.
+//! LOK's forced headless mode, since LOK's load cannot ask for `ReadOnly` or `Hidden`), runs
+//! `.uno:AcceptAllTrackedChanges` on the loaded document when the request asked for its revisions to be accepted,
+//! and stores it with `writer_pdf_Export` as a PDF in the same directory. The directory is the
+//! [`ReceivedDocument`]'s and goes with it on every path, a dropped request included.
 //!
 //! A converted PDF is answered from its file, never held in memory, since memory is the service's first priority: its
 //! `%PDF-` header is checked from the file's first bytes before the answer begins, then the body streams the file a
@@ -34,7 +35,7 @@ use tracing_opentelemetry::OpenTelemetrySpanExt as _;
 
 use crate::allowlist::Format;
 use crate::instance::driver::ConvertError;
-use crate::instance::protocol::Answer;
+use crate::instance::protocol::{AcceptOutcome, Answer};
 use crate::pool::{AcquireError, Conversion, Pool, PoolError};
 use crate::problem::Problem;
 use crate::upload::ReceivedDocument;
@@ -90,6 +91,11 @@ pub const TIMED_OUT: &str = "the conversion did not finish within the conversion
 /// neither the backend nor a number: the limit is the deployment's.
 pub const OVER_MEMORY: &str = "the document needs more memory to convert than the service allows";
 
+/// `Docx-To-Pdf-Tracked-Changes`: on a converted document whose request asked for the tracked changes to be
+/// accepted, what accepting ended in (`accepted`, `protected` or `failed`). Sent only on requests that asked.
+pub const TRACKED_CHANGES_HEADER: axum::http::HeaderName =
+    axum::http::HeaderName::from_static("docx-to-pdf-tracked-changes");
+
 /// Seconds, for `docx_to_pdf.conversion.duration`: from a one-page letter to a report well over a minute.
 const SECONDS_BUCKETS: &[f64] = &[
     0.05, 0.1, 0.25, 0.5, 1.0, 2.5, 5.0, 10.0, 30.0, 60.0, 120.0, 300.0,
@@ -117,10 +123,12 @@ pub struct Conversions {
     count: Counter<u64>,
     duration: Histogram<f64>,
     pdf_size: Histogram<u64>,
+    tracked_changes: Counter<u64>,
 }
 
 impl Conversions {
-    /// Registers `docx_to_pdf.conversions`, `docx_to_pdf.conversion.duration` and `docx_to_pdf.pdf.size`.
+    /// Registers `docx_to_pdf.conversions`, `docx_to_pdf.conversion.duration`, `docx_to_pdf.pdf.size` and
+    /// `docx_to_pdf.tracked_changes`.
     pub fn new(meter: &Meter) -> Self {
         Self {
             count: meter
@@ -131,8 +139,8 @@ impl Conversions {
                 .f64_histogram("docx_to_pdf.conversion.duration")
                 .with_unit("s")
                 .with_description(
-                    "The backend's own time, load + export; where it gave none, the time from asking for an \
-                     instance to the end",
+                    "The backend's own time, load (including the accept step when the request asked for it) \
+                     plus export; where it gave none, the time from asking for an instance to the end",
                 )
                 .with_boundaries(SECONDS_BUCKETS.to_vec())
                 .build(),
@@ -142,12 +150,29 @@ impl Conversions {
                 .with_description("Size of each answered PDF")
                 .with_boundaries(SIZE_BUCKETS.to_vec())
                 .build(),
+            tracked_changes: meter
+                .u64_counter("docx_to_pdf.tracked_changes")
+                .with_description(
+                    "Tracked changes asked to be accepted, by what accepting ended in; counted only for the \
+                     requests that asked",
+                )
+                .build(),
         }
     }
 
     /// A document refused by the allowlist: `outcome` = `unsupported`, no duration (the backend never ran).
     pub fn unsupported(&self) {
         self.count.add(1, &attributes(Outcome::Unsupported, false));
+    }
+
+    /// Counts `docx_to_pdf.tracked_changes`: one request that asked for the document's tracked changes to be
+    /// accepted, by what accepting ended in. `accepted` is the backend's word for the command, not whether the
+    /// document had revisions: a document without tracked changes dispatches the command and changes nothing.
+    /// `protected` means redlines remained after the command (revisions a password locks); `failed` means the
+    /// backend would not run the command at all.
+    fn tracked(&self, outcome: AcceptOutcome) {
+        self.tracked_changes
+            .add(1, &[KeyValue::new("outcome", outcome.as_str())]);
     }
 
     fn end(&self, outcome: Outcome, retried: bool, duration: Duration) {
@@ -158,13 +183,15 @@ impl Conversions {
         );
     }
 
-    /// Converts `document` of `format` on `pool`: the PDF, answered from its file in `document`'s directory,
+    /// Converts `document` of `format` on `pool`, accepting its tracked changes first when
+    /// `accept_tracked_changes` asks for it: the PDF, answered from its file in `document`'s directory,
     /// or the problem to answer (`document` and its directory dropped with it).
     pub async fn convert(
         &self,
         pool: &Pool,
         document: ReceivedDocument,
         format: Format,
+        accept_tracked_changes: bool,
     ) -> Result<Pdf, Problem> {
         let input = document
             .directory()
@@ -181,11 +208,12 @@ impl Conversions {
             began_at: SystemTime::now(),
             ended: false,
         };
-        let converted = pool.convert(&input, &output).await;
+        let converted = pool.convert(&input, &output, accept_tracked_changes).await;
         let pdf = pending.finish(converted, &output).await?;
         Ok(Pdf {
             file: pdf.file,
             size: pdf.size,
+            tracked_changes: pdf.tracked_changes,
             document,
         })
     }
@@ -218,14 +246,33 @@ impl Pending<'_> {
         let now = SystemTime::now();
         let (outcome, retried, duration, answer) = match converted {
             Ok(Conversion { answer, retried }) => match answer {
-                Answer::Converted { load, export } => {
-                    // The answer comes as the export ends; the load ended where the export began.
+                Answer::Converted {
+                    load,
+                    export,
+                    accepted,
+                } => {
+                    if let Some(outcome) = accepted {
+                        self.conversions.tracked(outcome);
+                        match outcome {
+                            AcceptOutcome::Protected => tracing::warn!(
+                                "the tracked changes could not all be accepted (some are protected); \
+                                 the PDF carries the remaining revisions as they are"
+                            ),
+                            AcceptOutcome::Failed => tracing::warn!(
+                                "the tracked changes could not be accepted; the PDF carries them as they are"
+                            ),
+                            AcceptOutcome::Accepted => {}
+                        }
+                    }
+                    // The answer comes as the export ends; the load (which includes the accept step when
+                    // one was asked for) ended where the export began, so the two spans are contiguous.
                     let export_began = self.not_before(now.checked_sub(export));
                     let load_began = self.not_before(export_began.checked_sub(load));
                     phase_span("backend.load", load_began, export_began, None);
                     phase_span("backend.export", export_began, now, None);
                     match open_pdf(output).await {
-                        Ok(pdf) => {
+                        Ok(mut pdf) => {
+                            pdf.tracked_changes = accepted;
                             self.conversions.pdf_size.record(pdf.size, &[]);
                             (Outcome::Success, retried, load + export, Ok(pdf))
                         }
@@ -363,6 +410,8 @@ const PDF_HEADER: &[u8] = b"%PDF-";
 struct OpenPdf {
     file: File,
     size: u64,
+    /// What accepting the tracked changes ended in, when the request asked for it.
+    tracked_changes: Option<AcceptOutcome>,
 }
 
 /// Opens the instance's output and checks its header from its first bytes; nothing else of it is read.
@@ -381,7 +430,11 @@ async fn open_pdf(path: &Path) -> std::io::Result<OpenPdf> {
         return Err(std::io::Error::other("the output is not a PDF"));
     }
     file.seek(SeekFrom::Start(0)).await?;
-    Ok(OpenPdf { file, size })
+    Ok(OpenPdf {
+        file,
+        size,
+        tracked_changes: None,
+    })
 }
 
 /// A converted PDF: its file, open at its start, in the conversion's temporary directory, which this owns.
@@ -391,12 +444,19 @@ pub struct Pdf {
     file: File,
     size: u64,
     document: ReceivedDocument,
+    /// What accepting the tracked changes ended in, when the request asked for it; `None` when it did not.
+    tracked_changes: Option<AcceptOutcome>,
 }
 
 impl Pdf {
     /// The PDF's size in bytes.
     pub fn size(&self) -> u64 {
         self.size
+    }
+
+    /// What accepting the tracked changes ended in, when the request asked for it.
+    pub fn tracked_changes(&self) -> Option<AcceptOutcome> {
+        self.tracked_changes
     }
 }
 

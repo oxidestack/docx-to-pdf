@@ -132,7 +132,10 @@ impl Fixture {
     /// Converts on `pool` and returns the pid of the instance that answered.
     async fn convert_on(&self, pool: &Pool, name: &str) -> u32 {
         let output = self.output(name);
-        let conversion = pool.convert(&self.input(name), &output).await.unwrap();
+        let conversion = pool
+            .convert(&self.input(name), &output, false)
+            .await
+            .unwrap();
         assert!(matches!(conversion.answer, Answer::Converted { .. }));
         std::fs::read_to_string(&output)
             .unwrap()
@@ -259,7 +262,7 @@ async fn concurrent_conversions_never_share_an_instance() {
             assert!(in_use.lock().unwrap().insert(pid), "{pid} lent twice");
             seen.lock().unwrap().insert(pid);
             let (input, output) = (f.input(&format!("slow-{n}")), f.output(&format!("{n}")));
-            let answer = lease.convert(&input, &output).await.unwrap();
+            let answer = lease.convert(&input, &output, false).await.unwrap();
             assert!(matches!(answer, Answer::Converted { .. }), "{answer:?}");
             assert_eq!(
                 std::fs::read_to_string(&output).unwrap().trim(),
@@ -320,7 +323,7 @@ async fn a_killed_instance_is_replaced_and_the_conversion_succeeds_by_the_retry(
     kill_group(first);
 
     let output = f.output("retried");
-    let conversion = pool.convert(&f.input("doc"), &output).await.unwrap();
+    let conversion = pool.convert(&f.input("doc"), &output, false).await.unwrap();
     assert!(conversion.retried, "the answer came from the retry");
     assert!(matches!(conversion.answer, Answer::Converted { .. }));
     let second: u32 = std::fs::read_to_string(&output)
@@ -358,7 +361,7 @@ async fn a_conversion_that_does_not_meet_a_dead_instance_is_not_retried() {
     let f = Fixture::new();
     let pool = f.pool(1, Duration::from_secs(1), 4).await;
     let conversion = pool
-        .convert(&f.input("doc"), &f.output("doc"))
+        .convert(&f.input("doc"), &f.output("doc"), false)
         .await
         .unwrap();
     assert!(!conversion.retried);
@@ -453,7 +456,7 @@ async fn readiness_ends_while_no_instance_is_alive_and_returns_with_the_replacem
     let converting = tokio::spawn({
         let pool = pool.clone();
         let (input, output) = (f.input("doc"), f.output("doc"));
-        async move { pool.convert(&input, &output).await }
+        async move { pool.convert(&input, &output, false).await }
     });
     eventually("not ready while the replacement starts", || {
         !f.readiness.is_ready()
@@ -501,7 +504,10 @@ async fn a_lease_dropped_mid_conversion_kills_and_replaces_its_instance_as_cance
     let mut lease = pool.acquire().await.unwrap();
     let old = lease.pid();
     let (input, output) = (f.input("slow"), f.output("slow"));
-    let abandoned = tokio::time::timeout(Duration::from_millis(50), lease.convert(&input, &output));
+    let abandoned = tokio::time::timeout(
+        Duration::from_millis(50),
+        lease.convert(&input, &output, false),
+    );
     assert!(abandoned.await.is_err(), "the conversion was cut off");
     drop(lease);
     let new = pool.acquire().await.unwrap().pid();
@@ -774,7 +780,7 @@ async fn a_conversion_above_the_hard_memory_limit_is_killed_within_one_poll_and_
 
     let began = Instant::now();
     let error = pool
-        .convert(&f.input("bomb"), &f.output("bomb"))
+        .convert(&f.input("bomb"), &f.output("bomb"), false)
         .await
         .unwrap_err();
     let answered = Instant::now();
@@ -858,7 +864,7 @@ async fn a_memory_kill_leaves_the_other_conversions_in_flight_untouched() {
         let pool = pool.clone();
         let (input, output) = (f.input("long"), f.output("long"));
         async move {
-            let conversion = pool.convert(&input, &output).await;
+            let conversion = pool.convert(&input, &output, false).await;
             (conversion, output)
         }
     });
@@ -868,7 +874,7 @@ async fn a_memory_kill_leaves_the_other_conversions_in_flight_untouched() {
     .await;
 
     let error = pool
-        .convert(&f.input("bomb"), &f.output("bomb"))
+        .convert(&f.input("bomb"), &f.output("bomb"), false)
         .await
         .unwrap_err();
     assert!(matches!(error, PoolError::MemoryLimit { .. }), "{error:?}");
@@ -965,7 +971,7 @@ async fn a_conversion_past_the_timeout_kills_its_instance_group_and_is_replaced_
 
     let began = Instant::now();
     let error = pool
-        .convert(&f.input("hang"), &f.output("hang"))
+        .convert(&f.input("hang"), &f.output("hang"), false)
         .await
         .unwrap_err();
     assert!(
@@ -1169,7 +1175,11 @@ async fn a_reservation_waits_for_the_conversions_under_way_and_refuses_everyone_
     let under_way = tokio::spawn({
         let pool = pool.clone();
         let (input, output) = (f.input("slow"), f.output("slow"));
-        async move { pool.convert(&input, &output).await.map(|c| c.retried) }
+        async move {
+            pool.convert(&input, &output, false)
+                .await
+                .map(|c| c.retried)
+        }
     });
     eventually("a conversion is under way", || pool.counts().busy == 1).await;
 
@@ -1269,7 +1279,7 @@ async fn a_conversion_killed_above_the_hard_memory_limit_records_its_peak() {
         )
         .await;
     let error = pool
-        .convert(&f.input("bomb"), &f.output("bomb"))
+        .convert(&f.input("bomb"), &f.output("bomb"), false)
         .await
         .unwrap_err();
     let PoolError::MemoryLimit { resident, .. } = error else {
@@ -1312,7 +1322,7 @@ async fn a_conversion_past_the_timeout_records_its_peak() {
     );
 
     let error = pool
-        .convert(&f.input("hang"), &f.output("hang"))
+        .convert(&f.input("hang"), &f.output("hang"), false)
         .await
         .unwrap_err();
     assert!(matches!(error, PoolError::Timeout(_)), "{error:?}");
@@ -1336,8 +1346,10 @@ async fn a_conversion_dropped_before_its_answer_records_its_peak_once() {
     let mut lease = pool.acquire().await.unwrap();
     assert_eq!(lease.pid(), holding);
     let (input, output) = (f.input("hang"), f.output("hang"));
-    let abandoned =
-        tokio::time::timeout(Duration::from_millis(300), lease.convert(&input, &output));
+    let abandoned = tokio::time::timeout(
+        Duration::from_millis(300),
+        lease.convert(&input, &output, false),
+    );
     assert!(abandoned.await.is_err(), "the conversion was cut off");
     assert_eq!(
         peaks(&f.metrics(), "67108864"),
@@ -1360,7 +1372,9 @@ async fn a_conversion_dropped_before_its_answer_records_its_peak_once() {
 async fn hold(f: &Fixture, pool: &Pool) -> u32 {
     let mut lease = pool.acquire().await.unwrap();
     let pid = lease.pid();
-    let answer = lease.convert(&f.input("hold"), &f.output("hold")).await;
+    let answer = lease
+        .convert(&f.input("hold"), &f.output("hold"), false)
+        .await;
     assert!(matches!(answer, Ok(Answer::Converted { .. })), "{answer:?}");
     drop(lease);
     eventually("the holding instance is idle again", || {
