@@ -12,6 +12,15 @@ required, Features, Bug fixes, Performance and Other changes. The versions follo
 The changes since the last release are the release notes of the commits after its tag; a release gathers them into
 its section below.
 
+## [1.3.5] - 2026-12-14
+
+### Other changes
+
+- The binary carries serde_json 1.0.157, which fixes RUSTSEC-2026-0649, RUSTSEC-2026-0650 and RUSTSEC-2026-0659. docx-to-pdf parses no JSON from its clients, so scanners report these against 1.3.4 without an exposure in the service. (deps, 940a03f)
+- The image takes Debian's security updates from the snapshot of 8 December 2026, which fixes CVE-2026-136270 in glibc. LibreOffice stays at 26.8.2.2. (deps, 2d1a1cf)
+
+[1.3.5]: https://github.com/oxidestack/docx-to-pdf/compare/v1.3.4...v1.3.5
+
 ## [1.3.4] - 2026-12-04
 
 A security update of the image: it fixes CVE-2026-107494 and CVE-2026-124709 (HIGH) in OpenSSL, which image scanners
