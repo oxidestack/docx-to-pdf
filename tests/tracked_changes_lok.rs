@@ -484,7 +484,7 @@ async fn a_protected_document_accepts_iff_the_deletions_are_gone() {
 /// Tracked table rows and columns take their own path in the accept-all handler. Both convert with the
 /// flag to `accepted`, and any tracked deletions the document carries are gone from the PDF text — the
 /// same invariant the other tracked-changes tests assert. If some table revisions stay in the PDF, that
-/// is a LibreOffice limit, not something this PR has to fix.
+/// is a limit of LibreOffice, not of this service.
 #[tokio::test]
 #[cfg_attr(
     not(target_os = "linux"),

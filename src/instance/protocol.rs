@@ -52,8 +52,9 @@ pub enum AcceptOutcome {
     /// The command ran, but `getCommandValues(".uno:AcceptTrackedChanges")` still lists redlines: revisions the
     /// backend would not accept (protected). The PDF carries the remaining revisions as they are.
     Protected,
-    /// The backend would not run the command at all (a dispatch failure). The conversion continues and the PDF
-    /// carries the revisions as they are.
+    /// The backend would not run the command at all (a dispatch failure, or a backend too old to have it), or
+    /// it ran but the remaining redlines could not be read back (`getCommandValues` gave no text, or text that
+    /// is not the expected JSON). The conversion continues and the PDF carries the revisions as they are.
     Failed,
 }
 

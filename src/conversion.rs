@@ -252,7 +252,6 @@ impl Pending<'_> {
                     accepted,
                 } => {
                     if let Some(outcome) = accepted {
-                        self.conversions.tracked(outcome);
                         match outcome {
                             AcceptOutcome::Protected => tracing::warn!(
                                 "the tracked changes could not all be accepted (revisions remained, for \
@@ -274,6 +273,11 @@ impl Pending<'_> {
                     match open_pdf(output).await {
                         Ok(mut pdf) => {
                             pdf.tracked_changes = accepted;
+                            // Counted only for a PDF the client gets: an answer whose PDF cannot be read
+                            // is a 500, and its acceptance never reached anyone.
+                            if let Some(outcome) = accepted {
+                                self.conversions.tracked(outcome);
+                            }
                             self.conversions.pdf_size.record(pdf.size, &[]);
                             (Outcome::Success, retried, load + export, Ok(pdf))
                         }

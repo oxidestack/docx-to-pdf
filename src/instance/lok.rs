@@ -175,7 +175,9 @@ impl Office {
             if doc.is_null() {
                 return Answer::NotLoaded(self.error());
             }
-            let doc_class = &*(*doc).class;
+            // `save_as` and `destroy` sit in every version of the table, so they are called through the raw
+            // pointer; a reference to the whole class is formed only once its size is checked.
+            let doc_class = (*doc).class;
             let accepted = accept_tracked_changes
                 .then(|| Self::accept_all_tracked_changes(self, doc_class, doc));
             let load = started.elapsed();
@@ -183,7 +185,7 @@ impl Office {
             let format = cstring(FORMAT).expect("a constant");
             let options = cstring(FILTER_OPTIONS).expect("a constant");
             let stored =
-                (doc_class.save_as)(doc, output_url.as_ptr(), format.as_ptr(), options.as_ptr());
+                ((*doc_class).save_as)(doc, output_url.as_ptr(), format.as_ptr(), options.as_ptr());
             let export = started.elapsed();
             let answer = if stored == 0 {
                 Answer::ExportFailed(self.error())
@@ -194,7 +196,7 @@ impl Office {
                     accepted,
                 }
             };
-            (doc_class.destroy)(doc);
+            ((*doc_class).destroy)(doc);
             answer
         }
     }
@@ -236,13 +238,18 @@ impl Office {
     ///   right after, so it is not live through the export; nothing here reads the events.
     fn accept_all_tracked_changes(
         &self,
-        doc_class: &LokDocumentClass,
+        doc_class: *const LokDocumentClass,
         doc: *mut LokDocument,
     ) -> AcceptOutcome {
-        if doc_class.n_size < std::mem::size_of::<LokDocumentClass>() {
-            eprintln!("instance: the backend is too old to accept tracked changes");
-            return AcceptOutcome::Failed;
-        }
+        // SAFETY: `n_size` is the table's first member, present in every version; it is read through the raw
+        // pointer, and the reference to the whole class is formed only once the table is known to hold it.
+        let doc_class = unsafe {
+            if (*doc_class).n_size < std::mem::size_of::<LokDocumentClass>() {
+                eprintln!("instance: the backend is too old to accept tracked changes");
+                return AcceptOutcome::Failed;
+            }
+            &*doc_class
+        };
         // SAFETY: as `convert`; the view ids come from the document itself, `setView`, `destroyView` and
         // `registerCallback` ask for a document that exists until `convert` destroys it, and the callback
         // touches none of its arguments. `getCommandValues` returns a string LOK allocated, freed with the
