@@ -50,8 +50,8 @@ shutdownGraceSeconds: 180
 preStopSleepSeconds: 5
 
 # -- Further settings, written as environment variables, e.g. `DOCX_TO_PDF_MAX_DOCUMENT_SIZE: 100MiB`,
-# `DOCX_TO_PDF_CONVERSION_TIMEOUT: 300s`, `RUST_LOG: info`. The ones the chart sets from its own values (pool size,
-# hard memory, shutdown grace, probe port, the port) are refused.
+# `DOCX_TO_PDF_CONVERSION_TIMEOUT: 300s`, `DOCX_TO_PDF_ACCEPT_TRACKED_CHANGES: "true"`, `RUST_LOG: info`. The ones
+# the chart sets from its own values (pool size, hard memory, shutdown grace, probe port, the port) are refused.
 config: {}
 
 # OpenTelemetry (docs/guide/operations.md, "Telemetry"). An empty endpoint exports nothing; /metrics is

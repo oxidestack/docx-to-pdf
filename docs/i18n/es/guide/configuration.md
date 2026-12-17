@@ -4,7 +4,7 @@
 [English](../../../guide/configuration.md) · [Русский](../../ru/guide/configuration.md) ·
 [中文](../../zh/guide/configuration.md) · **Español**
 <!-- languages:end -->
-<!-- translation of docs/guide/configuration.md: 5325aabd7af2 -->
+<!-- translation of docs/guide/configuration.md: ff161ed5b01f -->
 
 Cada ajuste es una variable de entorno, que se lee una sola vez cuando arranca el servicio. Esta página las enumera
 todas; una prueba compara sus tablas con las variables que lee el código, de modo que no puede existir un ajuste sin
@@ -78,6 +78,12 @@ vez. Una petición que encuentra todas las instancias ocupadas espera en una col
 | --- | --- | --- | --- |
 | `DOCX_TO_PDF_PICTURE_MAX_BITMAP` | tamaño mayor que 0 | `256MiB` | Un PNG o JPEG dentro de un DOCX u ODT cuyo mapa de bits decodificado (ancho × alto × 1, 3 o 4 bytes por píxel) es mayor que este valor se modifica antes de la conversión: se reduce por la menor potencia de dos que lo deja por debajo del valor o, cuando no puede decodificarse de forma segura, se sustituye por un marcador de posición. La cabecera `Docx-To-Pdf-Pictures` de la respuesta dice qué se modificó. LibreOffice por sí mismo descarta en silencio una imagen de más de 1 073 741 823 bytes decodificada; un valor más alto actúa como ese límite. |
 | `DOCX_TO_PDF_PDF_MAX_IMAGE_DPI` | número entero, 1 o más | sin definir: las imágenes tal como están | Una imagen colocada en el documento a una resolución superior a esta se reduce a ella en el PDF. Sin definir, cada imagen se incrusta tal como está (un JPEG byte a byte): un informe típico se convierte con alrededor de un tercio de la CPU, pero un documento con imágenes colocadas por encima de 300 DPI da un PDF más grande. `300` reproduce lo que producía moalhaddar/docx-to-pdf. |
+
+## Cambios registrados
+
+| Variable | Valor | Por defecto | Efecto |
+| --- | --- | --- | --- |
+| `DOCX_TO_PDF_ACCEPT_TRACKED_CHANGES` | `true` o `false`, sin distinguir mayúsculas | `false` | Si los cambios registrados (revisiones) de cada documento se aceptan antes de la exportación: el PDF lleva el texto final, sin las inserciones registradas subrayadas ni las eliminaciones registradas tachadas. Sin definir, el PDF dibuja las revisiones en línea, como las dibuja moalhaddar/docx-to-pdf. La query `accept_tracked_changes` de cada petición anula este ajuste en un sentido u otro, de modo que un despliegue que acepta por defecto aún puede pedir las revisiones de un documento tal como están. Consulte [Operaciones](operations.md#cambios-registrados). |
 
 ## Logs y telemetría
 

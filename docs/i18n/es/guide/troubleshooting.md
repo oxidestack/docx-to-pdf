@@ -4,7 +4,7 @@
 [English](../../../guide/troubleshooting.md) · [Русский](../../ru/guide/troubleshooting.md) ·
 [中文](../../zh/guide/troubleshooting.md) · **Español**
 <!-- languages:end -->
-<!-- translation of docs/guide/troubleshooting.md: 696f8d59d906 -->
+<!-- translation of docs/guide/troubleshooting.md: 4b8466617078 -->
 
 Lo que encuentra un cliente o un operador cuando algo va mal, lo que significa y lo que hay que cambiar. La primera
 parte tiene una entrada por cada error que responde el servicio, encabezada por su estado y su `detail`, para que
@@ -50,6 +50,13 @@ o es un campo de formulario simple sin nombre de archivo: `curl -F document=<rep
 contenido del archivo como texto y se rechaza, `curl -F document=@report.docx` (con `@`) envía un archivo. Cambie el
 nombre del campo, o haga que la parte sea una parte de archivo. Aparece en
 `http_server_request_duration_seconds_count{http_response_status_code="400"}`.
+
+### 400 `the accept_tracked_changes query is neither true nor false`
+
+La query `accept_tracked_changes` de la ruta de conversión está presente pero no es `true` ni `false`: el parámetro
+sin ningún valor (`?accept_tracked_changes`), u otra palabra (`?accept_tracked_changes=1`). Escriba el valor como uno
+de los dos, en mayúsculas o minúsculas, o quite el parámetro para seguir `DOCX_TO_PDF_ACCEPT_TRACKED_CHANGES`.
+Aparece en `http_server_request_duration_seconds_count{http_response_status_code="400"}`.
 
 ### 404 `no such path; the service converts at POST /pdf and POST /docx-to-pdf`
 
@@ -372,6 +379,22 @@ descarta una cuyo mapa de bits decodificado supera aproximadamente 1 GiB. Guarde
 más pequeña. Cuando falla la propia comprobación de imágenes, el documento se convierte sin cambios; el servicio
 registra `"message":"the pictures step panicked; the document is converted as it was received"` y cuenta
 `docx_to_pdf_pictures_total{outcome="failed"}`.
+
+### Los cambios registrados siguen en el PDF
+
+La petición pidió `accept_tracked_changes=true`, pero el PDF sigue mostrando las revisiones en línea. La cabecera de
+respuesta `Docx-To-Pdf-Tracked-Changes` (y la métrica `docx_to_pdf_tracked_changes_total`) dice qué ocurrió:
+
+- **`protected`**: el comando se ejecutó, pero `getCommandValues(".uno:AcceptTrackedChanges")` seguía listando
+  marcas de revisión — quedaron revisiones tras el comando (por ejemplo, una contraseña las bloquea; Restringir
+  edición de Word). El PDF las lleva tal como están, y una línea de log `warn` dice
+  `"the tracked changes could not all be accepted"`.
+- **`failed`**: el backend no quiso ejecutar el comando en absoluto, o lo ejecutó pero no se pudo verificar la
+  aceptación (`getCommandValues` no dio texto o dio un texto que no es el JSON esperado). El PDF lleva las
+  revisiones tal como están, y una línea de log `warn` dice `"the tracked changes could not be accepted"`.
+- **`accepted`**: los cambios se aceptaron; las revisiones del PDF son el texto final. En LibreOffice 26.8.2.2 un
+  documento cuyas revisiones bloquea una contraseña queda protegido, no aceptado. Si el PDF sigue pareciendo
+  incorrecto, puede que el documento no tuviera cambios registrados desde el principio.
 
 ### El PDF es más grande de lo esperado
 

@@ -4,7 +4,7 @@
 [English](../../../guide/operations.md) · [Русский](../../ru/guide/operations.md) ·
 [中文](../../zh/guide/operations.md) · **Español**
 <!-- languages:end -->
-<!-- translation of docs/guide/operations.md: 6026cdcfe083 -->
+<!-- translation of docs/guide/operations.md: bdd8437cf64c -->
 
 Cómo ejecutar el servicio en un contenedor o en Kubernetes, vigilarlo, acotar lo que puede costar un documento,
 dimensionar un despliegue y darle fuentes. Cada ajuste que se nombra aquí es una variable de entorno descrita en
@@ -263,8 +263,9 @@ versión de moalhaddar/docx-to-pdf con la que el servicio es compatible (`upstre
 | `http.server.active_requests` | `http_server_active_requests` | gauge | `http.request.method`, `http.route` | Las peticiones en curso ahora. |
 | `docx_to_pdf.document.size` | `docx_to_pdf_document_size_bytes` | histograma, bytes | `format` | El tamaño de cada documento recibido, según el formato como el que se reconoció. |
 | `docx_to_pdf.conversions` | `docx_to_pdf_conversions_total` | contador | `outcome`, `retried` | Las conversiones, según cómo terminaron: `success`, `unsupported` (415), `not_loaded` (422), `timeout` (504), `memory_limit` (413), `dead_instance` (500), `cancelled` (el cliente se fue) o `error` (500). `retried` es `true` cuando la primera instancia murió y el documento se volvió a convertir en otra. |
-| `docx_to_pdf.conversion.duration` | `docx_to_pdf_conversion_duration_seconds` | histograma, segundos | `outcome` | El tiempo propio de LibreOffice para una conversión, carga más exportación, sin la subida, la cola ni la descarga. |
+| `docx_to_pdf.conversion.duration` | `docx_to_pdf_conversion_duration_seconds` | histograma, segundos | `outcome` | El tiempo propio de LibreOffice para una conversión, carga (con el paso de aceptar, cuando lo hay) más exportación, sin la subida, la cola ni la descarga. |
 | `docx_to_pdf.pdf.size` | `docx_to_pdf_pdf_size_bytes` | histograma, bytes | — | El tamaño de cada PDF de respuesta. |
+| `docx_to_pdf.tracked_changes` | `docx_to_pdf_tracked_changes_total` | contador | `outcome` | Las conversiones que aceptaron cambios registrados — lo pidió la query `accept_tracked_changes` de la petición, o el ajuste `DOCX_TO_PDF_ACCEPT_TRACKED_CHANGES` está activado — y respondieron un PDF, según en qué terminó la aceptación: `accepted` (el comando se ejecutó y la aceptación se verificó; en un documento sin revisiones no cambió nada), `protected` (el comando se ejecutó pero quedaron marcas de revisión — revisiones que bloquea una contraseña — y el PDF las lleva tal como están) o `failed` (el backend no quiso ejecutar el comando, o lo ejecutó pero no se pudo verificar la aceptación, y se respondió el PDF con las revisiones tal como están). Se cuenta solo para esas conversiones, de modo que la serie no existe hasta que ocurre una. Consulte [Cambios registrados](#cambios-registrados). |
 | `docx_to_pdf.pictures` | `docx_to_pdf_pictures_total` | contador | `outcome` | Imágenes modificadas antes de la conversión porque eran demasiado grandes para decodificarlas de forma segura: `downscaled`, `replaced` por un marcador de posición, o `failed` (el documento se convirtió tal como estaba). |
 | `docx_to_pdf.pool.size` | `docx_to_pdf_pool_size` | gauge | — | El número configurado de instancias de LibreOffice. |
 | `docx_to_pdf.pool.instances` | `docx_to_pdf_pool_instances` | gauge | `state` | Las instancias ahora `idle`, `busy` o `starting`. `idle` en 0 durante mucho tiempo significa que las peticiones están haciendo cola: consulte la espera más abajo. |
@@ -279,6 +280,30 @@ versión de moalhaddar/docx-to-pdf con la que el servicio es compatible (`upstre
 
 Para recoger `/metrics` con el operador de Prometheus, apunte un `ServiceMonitor` al puerto `http` del Service y a la
 ruta `/metrics`; el chart de Helm tiene uno tras `serviceMonitor.enabled`.
+
+## Cambios registrados
+
+Por defecto el PDF responde con los cambios registrados del documento dibujados en línea — las inserciones
+registradas subrayadas, las eliminaciones registradas tachadas —, como los dibuja moalhaddar/docx-to-pdf. Una
+petición puede pedir en su lugar el texto final: `POST /pdf?accept_tracked_changes=true` acepta cada cambio
+registrado después de cargar el documento y antes de exportarlo, y
+[`DOCX_TO_PDF_ACCEPT_TRACKED_CHANGES`](configuration.md#cambios-registrados)`=true` hace lo mismo con cada petición.
+La query anula el ajuste en un sentido u otro, de modo que un despliegue que acepta por defecto aún puede pedir las
+revisiones de un documento tal como están; cualquier cosa que no sea `true` o `false` en la query es un `400`.
+
+`docx_to_pdf.tracked_changes` cuenta cada conversión que lo pidió, según `outcome`:
+
+| Resultado | Qué significa |
+| --- | --- |
+| `accepted` | El comando se ejecutó y la aceptación se verificó: en un documento sin cambios registrados no cambió nada, y la cuenta es la misma. |
+| `protected` | El comando se ejecutó, pero `getCommandValues(".uno:AcceptTrackedChanges")` seguía listando marcas de revisión: quedaron revisiones tras el comando (por ejemplo, una contraseña las bloquea). El PDF lleva las revisiones restantes tal como están, y una línea de log `warn` dice que ocurrió. |
+| `failed` | El backend no quiso ejecutar el comando en absoluto, o lo ejecutó pero no se pudo verificar la aceptación (`getCommandValues` no dio texto o dio un texto que no es el JSON esperado). La conversión continúa — el PDF se responde con las revisiones dibujadas en línea — y una línea de log `warn` dice que ocurrió. |
+
+Un documento cuyas revisiones bloquea una contraseña (Restringir edición de Word, `w:documentProtection
+w:edit="trackedChanges" w:enforcement="1"` con `<w:trackRevisions/>`) es el caso `protected` cuando el
+backend respeta el bloqueo: abre el documento con sus revisiones bloqueadas y se niega a tocarlas, de modo que
+las marcas de revisión siguen ahí y el PDF lleva las revisiones tal como están. En LibreOffice 26.8.2.2 el bloqueo
+se respeta y el resultado es `protected`.
 
 ## Documentos pesados: qué se rechaza y qué se acota
 

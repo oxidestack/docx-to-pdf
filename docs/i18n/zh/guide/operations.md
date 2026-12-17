@@ -4,7 +4,7 @@
 [English](../../../guide/operations.md) · [Русский](../../ru/guide/operations.md) · **中文** ·
 [Español](../../es/guide/operations.md)
 <!-- languages:end -->
-<!-- translation of docs/guide/operations.md: 6026cdcfe083 -->
+<!-- translation of docs/guide/operations.md: bdd8437cf64c -->
 
 如何在容器中或 Kubernetes 上运行服务、监控它、限制一份文档可能造成的开销、规划部署容量以及为它提供字体。
 这里提到的每个设置都是一个环境变量，在[配置](configuration.md)中有说明；本页说明它们如何配合。
@@ -240,8 +240,9 @@ OTLP endpoint 只能是 ASCII：国际化主机名请用 punycode 书写（`http
 | `http.server.active_requests` | `http_server_active_requests` | gauge | `http.request.method`、`http.route` | 当前进行中的请求。 |
 | `docx_to_pdf.document.size` | `docx_to_pdf_document_size_bytes` | histogram，字节 | `format` | 收到的每份文档的大小，按识别出的格式区分。 |
 | `docx_to_pdf.conversions` | `docx_to_pdf_conversions_total` | counter | `outcome`、`retried` | 转换，按结束方式区分：`success`、`unsupported`（415）、`not_loaded`（422）、`timeout`（504）、`memory_limit`（413）、`dead_instance`（500）、`cancelled`（客户端离开）或 `error`（500）。当第一个实例崩溃、文档在另一个实例上重新转换时，`retried` 为 `true`。 |
-| `docx_to_pdf.conversion.duration` | `docx_to_pdf_conversion_duration_seconds` | histogram，秒 | `outcome` | LibreOffice 自身的转换时间，加载加导出，不含上传、排队或下载。 |
+| `docx_to_pdf.conversion.duration` | `docx_to_pdf_conversion_duration_seconds` | histogram，秒 | `outcome` | LibreOffice 自身的转换时间，加载（有接受修订这一步时包含它）加导出，不含上传、排队或下载。 |
 | `docx_to_pdf.pdf.size` | `docx_to_pdf_pdf_size_bytes` | histogram，字节 | — | 每个响应的 PDF 的大小。 |
+| `docx_to_pdf.tracked_changes` | `docx_to_pdf_tracked_changes_total` | counter | `outcome` | 接受了修订记录并返回了 PDF 的转换——请求的 `accept_tracked_changes` 查询参数提出了要求，或者设置 `DOCX_TO_PDF_ACCEPT_TRACKED_CHANGES` 已开启——按接受的最终结果分类：`accepted`（命令已运行且接受结果已验证；对没有修订的文档它不改变任何内容）、`protected`（命令已运行但仍有修订标记残留——被密码锁定的修订——PDF 中这些修订保持原样）或 `failed`（后端不肯运行该命令，或运行了但无法验证接受结果，返回的 PDF 中修订保持原样）。只对这些转换计数，因此在发生第一次之前该序列不存在。见[修订记录](#修订记录)。 |
 | `docx_to_pdf.pictures` | `docx_to_pdf_pictures_total` | counter | `outcome` | 因过大而无法安全解码、在转换前被修改的图片：`downscaled`（缩小）、`replaced`（被占位图替换），或 `failed`（文档按原样转换）。 |
 | `docx_to_pdf.pool.size` | `docx_to_pdf_pool_size` | gauge | — | 配置的 LibreOffice 实例数。 |
 | `docx_to_pdf.pool.instances` | `docx_to_pdf_pool_instances` | gauge | `state` | 当前处于 `idle`、`busy` 或 `starting` 状态的实例。`idle` 长时间为 0 说明请求在排队：见下面的等待时间。 |
@@ -256,6 +257,28 @@ OTLP endpoint 只能是 ASCII：国际化主机名请用 punycode 书写（`http
 
 要用 Prometheus operator 抓取 `/metrics`，请把一个 `ServiceMonitor` 指向 Service 的 `http` 端口和路径
 `/metrics`；Helm chart 中有一个，由 `serviceMonitor.enabled` 控制。
+
+## 修订记录
+
+默认情况下，PDF 按原样内联渲染文档的修订记录——修订插入的内容带下划线，修订删除的内容带删除线——
+与 moalhaddar/docx-to-pdf 的渲染方式相同。请求可以改为要求最终文本：`POST /pdf?accept_tracked_changes=true`
+在文档加载之后、导出之前接受每一处修订，而
+[`DOCX_TO_PDF_ACCEPT_TRACKED_CHANGES`](configuration.md#修订记录)`=true` 对每个请求都这样做。
+查询参数无论哪个方向都会覆盖该设置，因此默认接受修订的部署仍可为某个文档要求保持修订原样；
+查询参数中除 `true` 或 `false` 之外的任何值都是 `400`。
+
+`docx_to_pdf.tracked_changes` 按 `outcome` 统计每次提出要求的转换：
+
+| 结果 | 含义 |
+| --- | --- |
+| `accepted` | 命令已运行且接受结果已验证：对没有修订记录的文档它不改变任何内容，计数照样相同。 |
+| `protected` | 命令已运行，但 `getCommandValues(".uno:AcceptTrackedChanges")` 仍列出修订标记：命令之后仍有修订保留（例如被密码锁定）。PDF 中保留的修订保持原样，并有一条 `warn` 日志说明发生了这种情况。 |
+| `failed` | 后端根本不肯运行该命令，或运行了但无法验证接受结果（`getCommandValues` 没有返回文本，或返回的文本不是预期的 JSON）。转换继续——返回的 PDF 内联渲染修订——并有一条 `warn` 日志说明发生了这种情况。 |
+
+修订被密码锁定的文档（Word 的“限制编辑”，即 `w:documentProtection
+w:edit="trackedChanges" w:enforcement="1"` 加 `<w:trackRevisions/>`），在后端遵守该锁定时属于 `protected` 情形：
+它打开文档时修订处于锁定状态，并拒绝改动它们，
+因此修订标记保留，PDF 中的修订保持原样。在 LibreOffice 26.8.2.2 上，这种锁定会被强制执行，结果为 `protected`。
 
 ## 重型文档：拒绝什么，限制什么
 

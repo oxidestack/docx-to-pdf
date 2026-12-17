@@ -82,6 +82,13 @@ tests:
           path: "spec.template.spec.containers[0].env"
           content: {name: DOCX_TO_PDF_MAX_DOCUMENT_SIZE, value: 100MiB}
 
+  - it: turns accepting tracked changes on through config
+    set: {config: {DOCX_TO_PDF_ACCEPT_TRACKED_CHANGES: "true"}}
+    asserts:
+      - contains:
+          path: "spec.template.spec.containers[0].env"
+          content: {name: DOCX_TO_PDF_ACCEPT_TRACKED_CHANGES, value: "true"}
+
   - it: runs the chart's appVersion by default
     chart: {appVersion: 9.8.7}
     asserts:

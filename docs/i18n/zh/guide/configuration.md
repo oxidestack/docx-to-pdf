@@ -4,7 +4,7 @@
 [English](../../../guide/configuration.md) · [Русский](../../ru/guide/configuration.md) · **中文** ·
 [Español](../../es/guide/configuration.md)
 <!-- languages:end -->
-<!-- translation of docs/guide/configuration.md: 5325aabd7af2 -->
+<!-- translation of docs/guide/configuration.md: ff161ed5b01f -->
 
 每个设置都是一个环境变量，在服务启动时读取一次。本页列出了全部设置；有一个测试会把本页的表格与代码读取的变量进行比对，
 因此任何设置都不可能在这里没有对应的行。
@@ -72,6 +72,12 @@
 | --- | --- | --- | --- |
 | `DOCX_TO_PDF_PICTURE_MAX_BITMAP` | 大于 0 的大小 | `256MiB` | DOCX 或 ODT 中解码后位图（宽 × 高 × 每像素 1、3 或 4 字节）大于此值的 PNG 或 JPEG，会在转换前被修改：按能使其低于此值的最小的 2 的幂缩小；无法安全解码时，则用占位图替换。响应的 `Docx-To-Pdf-Pictures` 头说明修改了什么。LibreOffice 本身会悄悄丢弃解码后超过 1 073 741 823 字节的图片；更高的值等同于这个上限。 |
 | `DOCX_TO_PDF_PDF_MAX_IMAGE_DPI` | 整数，1 或更大 | 未设置：图片保持原样 | 在文档中以高于此值的分辨率放置的图片，在 PDF 中会被降到此分辨率。未设置时，每张图片都按原样嵌入（JPEG 逐字节不变）：典型报告转换所需的 CPU 约为三分之一，但图片放置分辨率高于 300 DPI 的文档会生成更大的 PDF。`300` 重现 moalhaddar/docx-to-pdf 生成的结果。 |
+
+## 修订记录
+
+| 变量 | 值 | 默认值 | 作用 |
+| --- | --- | --- | --- |
+| `DOCX_TO_PDF_ACCEPT_TRACKED_CHANGES` | `true` 或 `false`，不区分大小写 | `false` | 是否在导出前接受每个文档的修订记录（tracked changes）：PDF 中是最终文本，没有带下划线的修订插入和带删除线的修订删除。未设置时，PDF 按 moalhaddar/docx-to-pdf 的方式内联渲染修订。每个请求的 `accept_tracked_changes` 查询参数无论哪个方向都会覆盖此设置，因此默认接受修订的部署仍可为某个文档要求保持修订原样。见[运维](operations.md#修订记录)。 |
 
 ## 日志与遥测
 

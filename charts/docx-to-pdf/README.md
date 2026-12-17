@@ -36,7 +36,7 @@ Kubernetes: `>=1.30.0-0`
 | Key | Type | Default | Description |
 |-----|------|---------|-------------|
 | affinity | object | `{}` | The pod's affinity. |
-| config | object | `{}` | Further settings, written as environment variables, e.g. `DOCX_TO_PDF_MAX_DOCUMENT_SIZE: 100MiB`, `DOCX_TO_PDF_CONVERSION_TIMEOUT: 300s`, `RUST_LOG: info`. The ones the chart sets from its own values (pool size, hard memory, shutdown grace, probe port, the port) are refused. |
+| config | object | `{}` | Further settings, written as environment variables, e.g. `DOCX_TO_PDF_MAX_DOCUMENT_SIZE: 100MiB`, `DOCX_TO_PDF_CONVERSION_TIMEOUT: 300s`, `DOCX_TO_PDF_ACCEPT_TRACKED_CHANGES: "true"`, `RUST_LOG: info`. The ones the chart sets from its own values (pool size, hard memory, shutdown grace, probe port, the port) are refused. |
 | extraEnv | list | `[]` | Extra environment entries, appended as they are (`valueFrom` allowed). |
 | fonts | object | `{}` | Fonts you hold a licence for, mounted read-only at /usr/share/fonts/custom: any volume source, e.g. `{secret: {secretName: licensed-fonts}}`. |
 | fullnameOverride | string | `""` | Replaces the resources' whole name. |

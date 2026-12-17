@@ -3,7 +3,7 @@
 <!-- languages:begin -->
 [English](../../../guide/api.md) · [Русский](../../ru/guide/api.md) · [中文](../../zh/guide/api.md) · **Español**
 <!-- languages:end -->
-<!-- translation of docs/guide/api.md: 75631133af9c -->
+<!-- translation of docs/guide/api.md: 951159647e5f -->
 
 El servicio convierte un documento de oficina a PDF por petición. Esta página enumera cada ruta que responde, lo que
 lleva una petición, cada respuesta que puede dar y cada error. Una prueba compara las tablas de errores con las
@@ -56,7 +56,49 @@ La petición es `multipart/form-data` con el documento en una **parte de archivo
   completa 64 KiB más, por el encapsulado multipart y otros campos.
 
 La respuesta a un documento convertido es `200` con `Content-Type: application/pdf`, un `Content-Length` y el PDF como
-cuerpo. Nada más en la petición cambia el PDF: no hay opciones.
+cuerpo. Nada más en la petición cambia el PDF, con una excepción: la query `accept_tracked_changes`.
+
+### Aceptar los cambios registrados
+
+Un documento con cambios registrados (revisiones) se convierte por defecto con ellos dibujados en línea — las
+inserciones registradas subrayadas, las eliminaciones registradas tachadas —, como los dibuja
+moalhaddar/docx-to-pdf. La query `accept_tracked_changes` pide en su lugar el texto final: cada cambio registrado se
+acepta después de cargar el documento y antes de exportarlo.
+
+```sh
+curl -sS -D - -o report.pdf -F document=@report.docx 'http://localhost:8080/pdf?accept_tracked_changes=true'
+```
+
+```http
+HTTP/1.1 200 OK
+content-type: application/pdf
+content-length: <bytes>
+```
+
+- **`true` o `false`, en mayúsculas o minúsculas.** `true` acepta todos los cambios registrados; `false` los deja
+  como están. Cualquier otra cosa — el parámetro sin valor, u otra palabra — es un `400`
+  (`the accept_tracked_changes query is neither true nor false`).
+- **Si falta, responde el ajuste del servicio**
+  ([`DOCX_TO_PDF_ACCEPT_TRACKED_CHANGES`](configuration.md#cambios-registrados), desactivado por defecto), y la
+  query lo anula en un sentido u otro, solo para esa petición.
+- En un documento sin cambios registrados el comando no cambia nada: el mismo PDF, y la aceptación se cuenta como
+  `accepted` igualmente ([Operaciones: Cambios registrados](operations.md#cambios-registrados)). Si el backend se
+  niega a ejecutar el comando, o lo ejecuta pero no pudo verificar la aceptación (una llamada a `getCommandValues`
+  que no dio texto o dio un texto que no es el JSON esperado), la conversión continúa y el PDF lleva las revisiones
+  tal como están; la aceptación se cuenta como `failed`. En un documento cuyas revisiones siguieron ahí tras el
+  comando (por ejemplo, porque una contraseña las bloquea), las marcas de revisión que quedan se cuentan como
+  `protected`; en LibreOffice 26.8.2.2 el bloqueo se respeta y el resultado es `protected`.
+
+Cuando había que aceptar los cambios registrados — lo pidió la query o, sin la query,
+[`DOCX_TO_PDF_ACCEPT_TRACKED_CHANGES`](configuration.md#cambios-registrados) está activado —, la respuesta `200`
+lleva una cabecera que dice en qué terminó la aceptación:
+
+```http
+Docx-To-Pdf-Tracked-Changes: accepted
+```
+
+El valor es `accepted`, `protected` o `failed` (consulte [Operaciones: Cambios registrados](operations.md#cambios-registrados)).
+La cabecera no aparece cuando nada pidió aceptar los cambios registrados.
 
 ### Los formatos aceptados
 
@@ -98,7 +140,8 @@ vez como [`DOCX_TO_PDF_POOL_SIZE`](configuration.md#el-pool-de-instancias-de-lib
 ### Llamadas desde un navegador
 
 Las dos rutas de conversión responden a peticiones de origen cruzado desde cualquier origen: la respuesta a una
-petición con cabecera `Origin` lleva `Access-Control-Allow-Origin: *` y expone `Docx-To-Pdf-Pictures` a la página.
+petición con cabecera `Origin` lleva `Access-Control-Allow-Origin: *` y expone `Docx-To-Pdf-Pictures` y
+`Docx-To-Pdf-Tracked-Changes` a la página.
 Una petición preliminar (preflight) se responde con `200`:
 
 ```sh
@@ -149,6 +192,7 @@ Un cliente debe decidir según el estado. El `detail` le dice a una persona qué
 | 400 | `the body is not multipart/form-data with a boundary` | La petición no tiene `Content-Type`, tiene otro, o uno multipart sin boundary. |
 | 400 | `the multipart body is malformed` | El cuerpo multipart no puede analizarse, o termina antes de su boundary de cierre. |
 | 400 | `the body has no file part named "document"` | Ninguna parte es una parte de archivo llamada `document`. |
+| 400 | `the accept_tracked_changes query is neither true nor false` | La query `accept_tracked_changes` de la ruta de conversión está presente pero no es `true` ni `false` (en mayúsculas o minúsculas): sin valor, u otra palabra. Consulte [Aceptar los cambios registrados](#aceptar-los-cambios-registrados). |
 | 404 | `no such path; the service converts at POST /pdf and POST /docx-to-pdf` | La ruta no es ninguna de las de [Rutas](#rutas). |
 | 405 | `this path does not take this method; see Allow` | La ruta existe, pero no con este método; `Allow` nombra los que acepta. Un `HEAD` a una ruta de conversión recibe este estado sin cuerpo. |
 | 408 | `no part of the request arrived within the idle limit` | No llegó ningún byte de la cabecera ni del cuerpo de la petición durante [`DOCX_TO_PDF_IDLE_TIMEOUT`](configuration.md#servidor) (2 minutos por defecto). La respuesta lleva `Connection: close` y la conexión se cierra. |

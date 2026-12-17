@@ -88,15 +88,16 @@ content-length: <bytes>
   locks them), redlines that remain are counted as `protected`; on LibreOffice 26.8.2.2 the lock is enforced and the
   outcome is `protected`.
 
-When the request asked for the tracked changes to be accepted, the `200` answer carries a header that says what
-accepting ended in:
+When the tracked changes were to be accepted — the query asked, or, without the query,
+[`DOCX_TO_PDF_ACCEPT_TRACKED_CHANGES`](configuration.md#tracked-changes) is on — the `200` answer carries a header
+that says what accepting ended in:
 
 ```http
 Docx-To-Pdf-Tracked-Changes: accepted
 ```
 
 The value is `accepted`, `protected` or `failed` (see [Operations: Tracked changes](operations.md#tracked-changes)).
-The header is absent when the request did not ask.
+The header is absent when nothing asked for the tracked changes to be accepted.
 
 ### The formats accepted
 

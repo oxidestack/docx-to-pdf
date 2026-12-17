@@ -4,7 +4,7 @@
 [English](../../../guide/troubleshooting.md) · [Русский](../../ru/guide/troubleshooting.md) · **中文** ·
 [Español](../../es/guide/troubleshooting.md)
 <!-- languages:end -->
-<!-- translation of docs/guide/troubleshooting.md: 696f8d59d906 -->
+<!-- translation of docs/guide/troubleshooting.md: 4b8466617078 -->
 
 出现问题时客户端或运维人员会遇到什么、它意味着什么，以及应该改什么。第一部分为服务返回的每种错误各列一个条目，
 标题是其状态码和 `detail`，因此你可以在本页中搜索你收到的响应里的那句话。第二部分涵盖不是错误响应的问题：
@@ -43,6 +43,13 @@ pod 因内存被杀死、图片被修改、字体不对、转换缓慢。每个�
 表单中没有名为 `document` 的文件部分。要么字段用了其他名称（`file`、`upload`），要么它是一个没有文件名的普通表单字段：
 `curl -F document=<report.docx`（用 `<`）把文件内容作为文本发送，会被拒绝；`curl -F document=@report.docx`
 （用 `@`）发送的是文件。请重命名字段，或把该部分改为文件部分。它体现在
+`http_server_request_duration_seconds_count{http_response_status_code="400"}` 中。
+
+### 400 `the accept_tracked_changes query is neither true nor false`
+
+转换路径的 `accept_tracked_changes` 查询参数存在，但不是 `true` 或 `false`：参数完全没有值
+（`?accept_tracked_changes`），或是别的单词（`?accept_tracked_changes=1`）。请把值写成这两者之一（不区分大小写），
+或者去掉该参数，改为遵循 `DOCX_TO_PDF_ACCEPT_TRACKED_CHANGES`。它体现在
 `http_server_request_duration_seconds_count{http_response_status_code="400"}` 中。
 
 ### 404 `no such path; the service converts at POST /pdf and POST /docx-to-pdf`
@@ -319,6 +326,20 @@ RGB 彩色）的 PNG 或 JPEG 会在转换前被缩小，否则 LibreOffice 会�
 请把文档另存为 DOCX，或者把图片缩小。当图片检查本身失败时，文档会原样转换；服务会记录
 `"message":"the pictures step panicked; the document is converted as it was received"`，并计入
 `docx_to_pdf_pictures_total{outcome="failed"}`。
+
+### PDF 中仍有修订记录
+
+请求带了 `accept_tracked_changes=true`，但 PDF 中仍然内联显示修订。`Docx-To-Pdf-Tracked-Changes` 响应头
+（以及 `docx_to_pdf_tracked_changes_total` 指标）会说明发生了什么：
+
+- **`protected`**：命令已运行，但 `getCommandValues(".uno:AcceptTrackedChanges")` 仍列出修订标记——
+  命令之后仍有修订保留（例如被密码锁定；Word 的“限制编辑”）。PDF 中这些修订保持原样，并有一条 `warn` 日志，
+  内容为 `"the tracked changes could not all be accepted"`。
+- **`failed`**：后端根本不肯运行该命令，或运行了但无法验证接受结果
+  （`getCommandValues` 没有返回文本，或返回的文本不是预期的 JSON）。PDF 中的修订保持原样，
+  并有一条 `warn` 日志，内容为 `"the tracked changes could not be accepted"`。
+- **`accepted`**：修订已被接受；PDF 中的内容就是最终文本。在 LibreOffice 26.8.2.2 上，修订被密码锁定的文档
+  是受保护的（protected），而不是已接受。如果 PDF 看起来仍然不对，可能是该文档本来就没有修订记录。
 
 ### PDF 比预期的大
 

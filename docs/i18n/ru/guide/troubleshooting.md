@@ -4,7 +4,7 @@
 [English](../../../guide/troubleshooting.md) · **Русский** · [中文](../../zh/guide/troubleshooting.md) ·
 [Español](../../es/guide/troubleshooting.md)
 <!-- languages:end -->
-<!-- translation of docs/guide/troubleshooting.md: 696f8d59d906 -->
+<!-- translation of docs/guide/troubleshooting.md: 4b8466617078 -->
 
 С чем сталкивается клиент или оператор, когда что-то идёт не так, что это значит и что изменить. В первой части по
 одной записи на каждую ошибку, которой отвечает сервис, с заголовком из её статуса и её `detail`, так что по этой
@@ -46,6 +46,13 @@
 В форме нет файловой части с именем `document`. Либо у поля другое имя (`file`, `upload`), либо это обычное поле
 формы без имени файла: `curl -F document=<report.docx` (с `<`) отправляет содержимое файла как текст и получает отказ,
 `curl -F document=@report.docx` (с `@`) отправляет файл. Переименуйте поле или сделайте часть файловой. Это видно в
+`http_server_request_duration_seconds_count{http_response_status_code="400"}`.
+
+### 400 `the accept_tracked_changes query is neither true nor false`
+
+Параметр `accept_tracked_changes` пути конвертации есть, но не равен `true` или `false`: параметр совсем без значения
+(`?accept_tracked_changes`) или другое слово (`?accept_tracked_changes=1`). Напишите значение как одно из двух, в любом
+регистре, или уберите параметр, чтобы действовала `DOCX_TO_PDF_ACCEPT_TRACKED_CHANGES`. Это видно в
 `http_server_request_duration_seconds_count{http_response_status_code="400"}`.
 
 ### 404 `no such path; the service converts at POST /pdf and POST /docx-to-pdf`
@@ -358,6 +365,22 @@ Service Kubernetes с именем `docx-to-pdf` (или `docx-to-pdf-probe`) в
 изображение — меньшего размера. Когда сама проверка изображений сбоит, документ конвертируется без изменений; сервис
 пишет в лог `"message":"the pictures step panicked; the document is converted as it was received"` и считает
 `docx_to_pdf_pictures_total{outcome="failed"}`.
+
+### Отслеживаемые изменения остались в PDF
+
+Запрос просил `accept_tracked_changes=true`, но PDF всё равно показывает исправления прямо в тексте. Что произошло,
+говорит заголовок ответа `Docx-To-Pdf-Tracked-Changes` (и метрика `docx_to_pdf_tracked_changes_total`):
+
+- **`protected`**: команда выполнена, но `getCommandValues(".uno:AcceptTrackedChanges")` всё ещё перечислил
+  исправления — после команды они остались (например, их блокирует пароль; в Word это «Ограничить редактирование»).
+  PDF несёт их как есть, а строка лога уровня `warn` говорит
+  `"the tracked changes could not all be accepted"`.
+- **`failed`**: бэкенд не стал выполнять команду вовсе или выполнил её, но принятие не удалось проверить
+  (`getCommandValues` не вернул текст или вернул текст, не являющийся ожидаемым JSON). PDF несёт исправления как
+  есть, а строка лога уровня `warn` говорит `"the tracked changes could not be accepted"`.
+- **`accepted`**: изменения приняты; исправления в PDF — это итоговый текст. На LibreOffice 26.8.2.2 документ,
+  исправления которого блокирует пароль, защищён, а не принят. Если PDF всё равно выглядит неверно, возможно, в
+  документе изначально не было отслеживаемых изменений.
 
 ### PDF больше, чем ожидалось
 

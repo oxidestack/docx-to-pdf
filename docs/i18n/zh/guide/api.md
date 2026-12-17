@@ -4,7 +4,7 @@
 [English](../../../guide/api.md) · [Русский](../../ru/guide/api.md) · **中文** ·
 [Español](../../es/guide/api.md)
 <!-- languages:end -->
-<!-- translation of docs/guide/api.md: 75631133af9c -->
+<!-- translation of docs/guide/api.md: 951159647e5f -->
 
 服务每个请求把一份办公文档转换为 PDF。本页列出它响应的每个路径、请求携带的内容、它可能给出的每种响应，
 以及每种错误。有一个测试会把错误表格与代码可能给出的响应进行比对，并把下面每个 `curl` 示例对服务重放，
@@ -54,7 +54,46 @@ content-length: <bytes>
   用于 multipart 封装和其他字段。
 
 对已转换文档的响应是 `200`，带有 `Content-Type: application/pdf` 和 `Content-Length`，正文就是 PDF。
-请求中的其他任何内容都不会改变 PDF：没有任何选项。
+请求中的其他任何内容都不会改变 PDF，只有一个例外：`accept_tracked_changes` 查询参数。
+
+### 接受修订记录
+
+带有修订记录（tracked changes）的文档默认按原样内联渲染这些修订——修订插入的内容带下划线，修订删除的内容带删除线——
+与 moalhaddar/docx-to-pdf 的渲染方式相同。`accept_tracked_changes` 查询参数则要求得到最终文本：文档加载之后、
+导出之前，接受每一处修订。
+
+```sh
+curl -sS -D - -o report.pdf -F document=@report.docx 'http://localhost:8080/pdf?accept_tracked_changes=true'
+```
+
+```http
+HTTP/1.1 200 OK
+content-type: application/pdf
+content-length: <bytes>
+```
+
+- **`true` 或 `false`，不区分大小写。** `true` 接受每一处修订；`false` 保持修订原样。其他任何写法——
+  没有值的参数，或别的单词——都是 `400`
+  （`the accept_tracked_changes query is neither true nor false`）。
+- **不带该参数时，由服务的设置决定**
+  （[`DOCX_TO_PDF_ACCEPT_TRACKED_CHANGES`](configuration.md#修订记录)，默认关闭）；查询参数无论哪个方向都会覆盖该设置，
+  仅对这一个请求生效。
+- 对没有修订记录的文档，该命令不会改变任何内容：得到的 PDF 相同，而这次接受照样计为
+  `accepted`（[运维：修订记录](operations.md#修订记录)）。如果后端拒绝运行该命令，或运行了但无法验证接受结果
+  （`getCommandValues` 调用没有返回文本，或返回的文本不是预期的 JSON），转换会继续，PDF 中的修订保持原样；
+  这次接受计为 `failed`。如果文档的修订在命令之后仍然保留（例如被密码锁定），残留的修订标记计为 `protected`；
+  在 LibreOffice 26.8.2.2 上，这种锁定会被强制执行，结果为 `protected`。
+
+当修订记录本应被接受时——查询参数提出了要求，或者在没有该参数时
+[`DOCX_TO_PDF_ACCEPT_TRACKED_CHANGES`](configuration.md#修订记录) 已开启——`200` 响应会带有一个头，
+说明接受的最终结果：
+
+```http
+Docx-To-Pdf-Tracked-Changes: accepted
+```
+
+取值为 `accepted`、`protected` 或 `failed`（见[运维：修订记录](operations.md#修订记录)）。
+没有任何内容要求接受修订记录时，不带此头。
 
 ### 接受的格式
 
@@ -94,7 +133,7 @@ Docx-To-Pdf-Pictures: downscaled=1, replaced=0
 ### 从浏览器调用
 
 两个转换路径响应来自任何源的跨源请求：对带有 `Origin` 头的请求的响应带有
-`Access-Control-Allow-Origin: *`，并向页面暴露 `Docx-To-Pdf-Pictures`。预检请求以 `200` 响应：
+`Access-Control-Allow-Origin: *`，并向页面暴露 `Docx-To-Pdf-Pictures` 和 `Docx-To-Pdf-Tracked-Changes`。预检请求以 `200` 响应：
 
 ```sh
 curl -sS -i -X OPTIONS -H 'Origin: https://app.example' -H 'Access-Control-Request-Method: POST' -H 'Access-Control-Request-Headers: traceparent' http://localhost:8080/pdf
@@ -143,6 +182,7 @@ content-type: application/problem+json
 | 400 | `the body is not multipart/form-data with a boundary` | 请求没有 `Content-Type`、是其他类型，或者是没有 boundary 的 multipart 类型。 |
 | 400 | `the multipart body is malformed` | multipart 正文无法解析，或在结束 boundary 之前就结束了。 |
 | 400 | `the body has no file part named "document"` | 没有任何部分是名为 `document` 的文件部分。 |
+| 400 | `the accept_tracked_changes query is neither true nor false` | 转换路径的 `accept_tracked_changes` 查询参数存在，但不是 `true` 或 `false`（不区分大小写）：没有值，或是别的单词。见[接受修订记录](#接受修订记录)。 |
 | 404 | `no such path; the service converts at POST /pdf and POST /docx-to-pdf` | 路径不是[路径](#路径)中列出的路径之一。 |
 | 405 | `this path does not take this method; see Allow` | 路径存在，但不接受这种方法；`Allow` 列出它接受的方法。对转换路径发送 `HEAD` 会得到这个状态码，且没有正文。 |
 | 408 | `no part of the request arrived within the idle limit` | 在 [`DOCX_TO_PDF_IDLE_TIMEOUT`](configuration.md#服务器)（默认 2 分钟）内，请求的头部或正文没有到达任何一个字节。响应带有 `Connection: close`，连接被关闭。 |
