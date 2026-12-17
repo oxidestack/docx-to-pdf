@@ -4,7 +4,7 @@
 [English](../../../guide/upgrading.md) · [Русский](../../ru/guide/upgrading.md) · [中文](../../zh/guide/upgrading.md)
 · **Español**
 <!-- languages:end -->
-<!-- translation of docs/guide/upgrading.md: b6f64333248e -->
+<!-- translation of docs/guide/upgrading.md: db38a54fbd85 -->
 
 Cómo llevar un despliegue de la versión que ejecuta a una más nueva. Busque la sección de cada versión más nueva que
 la suya y aplíquelas empezando por la más antigua: pasar de 1.0.0 a 1.2.0 significa la sección de 1.1.0 y después
@@ -40,6 +40,11 @@ actualización sustituye los contenedores y nada más, y una vuelta atrás es el
      antes de pararse ([Operaciones](operations.md#parada)).
 4. Vigile los primeros minutos: `/readyz`, los estados de las respuestas y las métricas de conversión
    ([Operaciones](operations.md#telemetría)). Para volver atrás, ejecute el paso 3 con la versión que tenía.
+
+## Actualizar a 1.4.0
+
+Nada que cambiar: la imagen y el chart se actualizan en su sitio desde 1.3.5. Los cambios registrados solo se aceptan si
+los pide una petición o `DOCX_TO_PDF_ACCEPT_TRACKED_CHANGES`.
 
 ## Actualizar a 1.3.5
 

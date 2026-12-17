@@ -37,6 +37,11 @@ the containers and nothing else, and a rollback is the same step with the older 
 4. Watch the first minutes: `/readyz`, the answers' statuses and the conversion metrics
    ([Operations](operations.md#telemetry)). To roll back, run step 3 with the version you had.
 
+## Upgrading to 1.4.0
+
+Nothing to change: the image and the chart upgrade in place from 1.3.5. Accepting tracked changes is off unless a
+request or `DOCX_TO_PDF_ACCEPT_TRACKED_CHANGES` asks for it.
+
 ## Upgrading to 1.3.5
 
 Nothing to change: the image and the chart upgrade in place from 1.3.4.

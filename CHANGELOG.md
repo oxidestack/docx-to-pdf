@@ -14,13 +14,14 @@ its section below.
 
 ## [1.4.0] - 2026-12-17
 
+A feature release: a conversion can accept a document's tracked changes before the export, so the PDF carries the
+final text. It is off by default, and nothing changes for a deployment that does not ask for it. This is the first
+release with an outside contribution: thank you, @pishitelexxy-tech. The image also takes Debian's security updates
+of 15 December 2026. The image and the chart upgrade in place from 1.3.5.
+
 ### Features
 
-- An opt-in `accept_tracked_changes=true` query (and the `DOCX_TO_PDF_ACCEPT_TRACKED_CHANGES` setting) accepts a document's tracked changes before the export, so the PDF carries the final text instead of the revisions rendered inline. The default is unchanged. The `docx_to_pdf.tracked_changes` counter reports the outcome (`accepted`/`protected`/`failed`) for the requests that asked, and the `Docx-To-Pdf-Tracked-Changes` response header carries it on the answer. (convert, 846ab8d)
-
-### Bug fixes
-
-- docx_to_pdf.tracked_changes counts only conversions that answered a PDF. (convert, 538468c)
+- An opt-in `accept_tracked_changes=true` query (and the `DOCX_TO_PDF_ACCEPT_TRACKED_CHANGES` setting, also in the chart's `config`) accepts a document's tracked changes before the export, so the PDF carries the final text instead of the revisions rendered inline. The default is unchanged. The `Docx-To-Pdf-Tracked-Changes` response header and the `docx_to_pdf.tracked_changes` counter report what accepting ended in: `accepted`, `protected` (revisions a password locks remain) or `failed`. (convert, 846ab8d, 538468c)
 
 ### Other changes
 
