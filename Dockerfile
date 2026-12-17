@@ -17,7 +17,7 @@ ARG SNAPSHOT=20261125T023159Z
 ARG SECURITY_SNAPSHOT=20261215T210359Z
 
 # rust:1.100.1-trixie, by digest (an index: the build platform's manifest is picked).
-FROM --platform=$BUILDPLATFORM rust@sha256:6dcfb310c01d394058c01a3ab1ce8aea6a6c2b837ec4a8d0ce388251d7abcfc5 AS build
+FROM --platform=$BUILDPLATFORM rust@sha256:df62ac7989cb1de3fe91497ed50fdb5148534baafcb75bdabef0a5f7b965f7a2 AS build
 ARG TARGETARCH
 ARG BUILDARCH
 # DL3008: the cross toolchain is whatever rust's trixie base resolves; the build stage ships nothing of it.
