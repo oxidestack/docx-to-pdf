@@ -12,6 +12,22 @@ required, Features, Bug fixes, Performance and Other changes. The versions follo
 The changes since the last release are the release notes of the commits after its tag; a release gathers them into
 its section below.
 
+## [1.4.0] - 2026-12-17
+
+### Features
+
+- An opt-in `accept_tracked_changes=true` query (and the `DOCX_TO_PDF_ACCEPT_TRACKED_CHANGES` setting) accepts a document's tracked changes before the export, so the PDF carries the final text instead of the revisions rendered inline. The default is unchanged. The `docx_to_pdf.tracked_changes` counter reports the outcome (`accepted`/`protected`/`failed`) for the requests that asked, and the `Docx-To-Pdf-Tracked-Changes` response header carries it on the answer. (convert, 846ab8d)
+
+### Bug fixes
+
+- docx_to_pdf.tracked_changes counts only conversions that answered a PDF. (convert, 538468c)
+
+### Other changes
+
+- The image takes Debian's security updates from the snapshot of 15 December 2026, which fixes CVE-2026-150246 in shadow-utils. LibreOffice stays at 26.8.2.2. (deps, d7f80ed)
+
+[1.4.0]: https://github.com/oxidestack/docx-to-pdf/compare/v1.3.5...v1.4.0
+
 ## [1.3.5] - 2026-12-14
 
 A security update of the image: it fixes CVE-2026-136270 (HIGH) in glibc, which image scanners report in 1.3.4,
