@@ -48,7 +48,7 @@ RUN --mount=type=cache,id=docx-to-pdf-cargo-registry,target=/usr/local/cargo/reg
 
 # debian:13-slim (trixie-slim), by digest: the base the LibreOfficeKit instance and the font substitutions were
 # proven on.
-FROM debian@sha256:a72b4433de1cf7d6bae0c4cee74d0547f58601a643b3375f070c51600d63b6b2
+FROM debian@sha256:faa19aad47c2bab02ff384beff2e98af8a452d6a089015a639b502e123d48979
 ARG SNAPSHOT
 ARG SECURITY_SNAPSHOT
 ARG EXTRA_FONTS=1
