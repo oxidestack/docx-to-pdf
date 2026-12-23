@@ -49,7 +49,7 @@ jobs:
       || needs.visibility.outputs.public == 'true') }}
     runs-on: ubuntu-24.04
     # The image ci.yml's Rust jobs run in; the nightly and cargo-fuzz are pinned below.
-    container: rust:1.100.1-trixie@sha256:6dcfb310c01d394058c01a3ab1ce8aea6a6c2b837ec4a8d0ce388251d7abcfc5
+    container: rust:1.100.1-trixie@sha256:d8efef4176c256ac3b3a94cb964ce570e37906df5a818b4e8a0993a886b5932f
     timeout-minutes: 90
     permissions:
       contents: read  # actions/checkout reads the repository
